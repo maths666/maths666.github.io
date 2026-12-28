@@ -1,46 +1,61 @@
----
-layout: page
-description: "「万物本源」"
----
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Origin Community — 现代化个人博客与兴趣社区" />
+  <meta name="theme-color" content="#0b1020" />
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="./img/apple-touch-icon.png" onerror="this.href='./favicon.ico'" />
+  <title>Origin Community</title>
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell" aria-live="polite"></div>
 
-{% for post in paginator.posts %}
-<div class="post-preview">
-    <a href="{{ post.url | prepend: site.baseurl }}">
-        <h2 class="post-title">
-            {{ post.title }}
-        </h2>
-        {% if post.subtitle %}
-        <h3 class="post-subtitle">
-            {{ post.subtitle }}
-        </h3>
-        {% endif %}
-        <div class="post-content-preview">
-            {% if post.lang == 'en' %}
-                {{ post.content | strip_html | truncate:300 }}
-            {% else %}
-                {{ post.content | strip_html | truncate:200 }}
-            {% endif %}
-        </div>
-    </a>
-    <p class="post-meta">
-        Posted by {% if post.author %}{{ post.author }}{% else %}{{ site.title }}{% endif %} on {{ post.date | date: "%B %-d, %Y" }}
-    </p>
-</div>
-<hr>
-{% endfor %}
+  <button id="ai-fab" class="ai-fab" type="button" aria-label="打开 AI 助手">
+    <span class="ai-spark">✦</span>
+    <span>AI 助手</span>
+  </button>
 
-<!-- Pager -->
-{% if paginator.total_pages > 1 %}
-<ul class="pager">
-    {% if paginator.previous_page %}
-    <li class="previous">
-        <a href="{{ paginator.previous_page_path | prepend: site.baseurl | replace: '//', '/' }}">&larr; Newer Posts</a>
-    </li>
-    {% endif %}
-    {% if paginator.next_page %}
-    <li class="next">
-        <a href="{{ paginator.next_page_path | prepend: site.baseurl | replace: '//', '/' }}">Older Posts &rarr;</a>
-    </li>
-    {% endif %}
-</ul>
-{% endif %}
+  <aside id="ai-panel" class="ai-panel" aria-hidden="true">
+    <header>
+      <div>
+        <strong>Origin AI</strong>
+        <small>博客检索 · 写作灵感 · 站点帮助</small>
+      </div>
+      <button id="ai-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <div id="ai-messages" class="ai-messages"></div>
+    <form id="ai-form" class="ai-composer">
+      <input id="ai-input" type="text" maxlength="500" placeholder="问问我：网站怎么用？帮我写个开头…" autocomplete="off" />
+      <button type="submit">发送</button>
+    </form>
+  </aside>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="./vendor/marked.min.js"></script>
+  <script>
+    if (!window.marked) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"><\/script>');
+    }
+  </script>
+  <script src="./vendor/supabase.min.js"></script>
+  <script>
+    if (!window.supabase) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"><\/script>');
+    }
+  </script>
+  <script src="./vendor/purify.min.js"></script>
+  <script>
+    if (!window.DOMPurify) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"><\/script>');
+    }
+  </script>
+  <script src="./assets/config.js"></script>
+  <script src="./assets/seed-posts.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>
