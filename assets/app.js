@@ -7,6 +7,12 @@
   const THEME_KEY = 'origin_theme';
   const ADMIN_NAME = 'Jiarui Zhu';
   const CLOUD_URL = CFG.cloudDriveUrl || 'https://silver.yukaidi.com/profile/YXP8Uk';
+  const SUPABASE_URL = CFG.supabaseUrl || '';
+  const SUPABASE_ANON_KEY = CFG.supabaseAnonKey || '';
+  const CLOUD_ENABLED = !!(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
+  let sb = null;
+  let cloudReady = false;
+  let cloudBootError = '';
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -102,6 +108,7 @@
     return db;
   }
   function saveDB(next = db) {
+    if (cloudReady) return;
     try {
       localStorage.setItem(DB_KEY, JSON.stringify(next));
     } catch (err) {
@@ -128,6 +135,129 @@
     return user;
   }
   if (currentUser) ensureAdminRole(currentUser);
+
+  function usernameToEmail(username) {
+    const normalized = String(username || '').trim().toLowerCase();
+    return sha256(`origin-supabase-auth:v1:${normalized}`)
+      .then(hash => `u_${hash.slice(0, 40)}@users.origin.local`);
+  }
+
+  function mapProfile(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username || row.display_name || '社区成员',
+      role: row.role || 'user',
+      createdAt: row.created_at
+    };
+  }
+
+  function mapPost(row) {
+    return {
+      id: row.id,
+      authorId: row.author_id || null,
+      authorName: row.author_name || row.legacy_author || '匿名',
+      authorRole: row.author_role || (row.legacy ? 'legacy' : 'user'),
+      legacyAuthor: row.legacy_author || '',
+      legacyKey: row.legacy_key || '',
+      title: row.title || '',
+      excerpt: row.excerpt || '',
+      content: row.content || '',
+      category: row.category || '随笔',
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      cover: row.cover || '',
+      media: Array.isArray(row.media) ? row.media : [],
+      legacy: !!row.legacy,
+      publishedAt: row.published_at || row.created_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at || row.created_at
+    };
+  }
+
+  function mapComment(row) {
+    return {
+      id: row.id,
+      postId: row.post_id,
+      userId: row.author_id || null,
+      authorName: row.author_name || '匿名',
+      authorRole: row.author_role || 'user',
+      content: row.content || '',
+      createdAt: row.created_at
+    };
+  }
+
+  function ensureCloudClient() {
+    if (!CLOUD_ENABLED) return null;
+    if (!sb) {
+      sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: true, autoRefreshToken: true }
+      });
+    }
+    return sb;
+  }
+
+  async function syncCloud() {
+    const client = ensureCloudClient();
+    if (!client) return false;
+
+    const sessionResult = await client.auth.getSession();
+    if (sessionResult.error) throw sessionResult.error;
+    const authUser = sessionResult.data.session?.user || null;
+
+    let profile = null;
+    if (authUser) {
+      const profileResult = await client
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (profileResult.error) throw profileResult.error;
+      profile = mapProfile(profileResult.data);
+    }
+
+    const [profilesResult, postsResult, commentsResult, likesResult, favoritesResult] = await Promise.all([
+      client.from('profiles').select('*').order('created_at', { ascending: true }).limit(5000),
+      client.from('posts').select('*').order('published_at', { ascending: false }).limit(1000),
+      client.from('comments').select('*').order('created_at', { ascending: true }).limit(5000),
+      client.from('post_likes').select('post_id,user_id,created_at').limit(20000),
+      client.from('favorites').select('post_id,user_id,created_at').limit(20000)
+    ]);
+
+    if (profilesResult.error) throw profilesResult.error;
+    if (postsResult.error) throw postsResult.error;
+    if (commentsResult.error) throw commentsResult.error;
+    if (likesResult.error) throw likesResult.error;
+    if (favoritesResult.error) throw favoritesResult.error;
+
+    db.users = (profilesResult.data || []).map(mapProfile);
+    db.posts = (postsResult.data || []).map(mapPost);
+    db.comments = (commentsResult.data || []).map(mapComment);
+    db.likes = (likesResult.data || []).map(row => ({
+      postId: row.post_id,
+      userId: row.user_id,
+      createdAt: row.created_at
+    }));
+    db.favorites = (favoritesResult.data || []).map(row => ({
+      postId: row.post_id,
+      userId: row.user_id,
+      createdAt: row.created_at
+    }));
+
+    currentUser = authUser ? {
+      id: authUser.id,
+      username: profile?.username || authUser.user_metadata?.username || authUser.email?.split('@')[0] || '社区成员',
+      role: profile?.role || 'user',
+      createdAt: profile?.createdAt || authUser.created_at
+    } : null;
+
+    if (currentUser && isAdmin(currentUser) && currentUser.role !== 'admin') {
+      currentUser.role = 'admin';
+    }
+
+    cloudReady = true;
+    cloudBootError = '';
+    return true;
+  }
 
   const mediaDB = {
     db: null,
@@ -228,7 +358,10 @@
     if (src) {
       return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img src="${escapeAttr(src)}" alt="${escapeHtml(post.title)}" loading="lazy" onerror="this.style.display='none';this.parentElement.classList.add('cover-fallback');this.parentElement.innerHTML='${categoryEmoji(post.category)}'"></div>`;
     }
-    if (media) {
+    if (media?.url) {
+      return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img src="${escapeAttr(media.url)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
+    }
+    if (media?.id) {
       return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img data-media="${escapeHtml(media.id)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
     }
     return `<div class="${large ? 'detail-cover cover-fallback' : 'post-cover cover-fallback'}">${categoryEmoji(post.category)}</div>`;
@@ -374,7 +507,10 @@
           <div class="stat-box"><b>${favs}</b><small>收藏</small></div>
         </div>
       </section>
-      <div class="page-head"><h1>我发布的内容</h1></div>
+      <div class="page-head" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <h1 style="margin:0">我发布的内容</h1>
+        ${cloudReady && isAdmin() ? `<button class="btn" onclick="App.importLegacyPosts()">📥 同步旧博客文章到云端</button>` : ''}
+      </div>
       <div class="feed">${mine.length ? mine.map(postCard).join('') : `<div class="empty"><div class="big">✍️</div><h3>还没有帖子</h3><button class="btn btn-primary" onclick="App.goCompose()">写第一篇</button></div>`}</div>`;
   }
 
@@ -402,9 +538,12 @@
         <h1 class="detail-title">${escapeHtml(p.title)}</h1>
         <div class="tag-list">${(p.tags || []).map(t => `<span class="tag">#${escapeHtml(t)}</span>`).join('')}</div>
         <div class="markdown" style="margin-top:22px">${rendered}</div>
-        ${media.length ? `<div class="media-grid">${media.map(m => m.type?.startsWith('video/')
-          ? `<video data-media="${escapeHtml(m.id)}" controls playsinline></video>`
-          : `<img data-media="${escapeHtml(m.id)}" alt="${escapeHtml(m.name || '')}">`).join('')}</div>` : ''}
+        ${media.length ? `<div class="media-grid">${media.map(m => {
+          const src = m.url ? `src="${escapeAttr(m.url)}"` : `data-media="${escapeHtml(m.id)}"`;
+          return m.type?.startsWith('video/')
+            ? `<video ${src} controls playsinline></video>`
+            : `<img ${src} alt="${escapeHtml(m.name || '')}">`;
+        }).join('')}</div>` : ''}
         <div class="post-actions" style="margin-top:24px">
           <button class="action-btn ${liked ? 'active like' : ''}" onclick="App.toggleLike('${p.id}')">${liked ? '❤️' : '🤍'} ${likeCount(id)}</button>
           <button class="action-btn ${faved ? 'active fav' : ''}" onclick="App.toggleFavorite('${p.id}')">${faved ? '⭐ 已收藏' : '☆ 收藏'} ${favCount(id)}</button>
@@ -527,7 +666,27 @@
     loadWeather();
   }
 
+  function cloudLoadingHtml(message = '正在连接云端社区…') {
+    return `<div class="empty" style="min-height:50vh;display:grid;place-content:center">
+      <div class="big">☁️</div><h3>${escapeHtml(message)}</h3>
+      <p>正在同步账号、帖子、评论和互动数据。</p>
+    </div>`;
+  }
+
+  function cloudErrorHtml(message) {
+    return `<div class="empty" style="min-height:50vh;display:grid;place-content:center;max-width:720px;margin:auto">
+      <div class="big">⚠️</div><h3>云端后端尚未就绪</h3>
+      <p>${escapeHtml(message || '无法连接 Supabase。')}</p>
+      <p style="font-size:13px">请确认：1）已执行最新 <code>supabase/schema.sql</code>；2）关闭邮箱确认；3）<code>assets/config.js</code> 中的 URL 和 anon key 正确；4）Storage 的 <code>media</code> bucket 已创建。</p>
+      <button class="btn btn-primary" onclick="location.reload()">重新连接</button>
+    </div>`;
+  }
+
   function renderRoute() {
+    if (CLOUD_ENABLED && !cloudReady) {
+      $('#app').innerHTML = cloudBootError ? cloudErrorHtml(cloudBootError) : cloudLoadingHtml();
+      return;
+    }
     const { parts } = parseRoute();
     let html = '';
     if (!parts.length) html = renderHome();
@@ -573,7 +732,7 @@
             <div id="auth-message"></div>
             <button class="btn btn-primary btn-block" type="submit">${mode === 'login' ? '登录' : '创建账号'}</button>
           </form>
-          <p class="modal-note">演示模式下账号密码仅以加盐哈希保存在当前浏览器。接入 Supabase 后可升级为所有设备共享的真实账号系统。</p>
+          <p class="modal-note">${CLOUD_ENABLED ? '账号由 Supabase Auth 安全管理，帖子、评论、点赞和收藏可跨设备同步。' : '当前未配置云端后端，账号仅以加盐哈希保存在当前浏览器。'}</p>
         </div>
       </div>`;
     setTimeout(() => $('#auth-username')?.focus(), 50);
@@ -585,9 +744,33 @@
     const username = $('#auth-username').value.trim();
     const password = $('#auth-password').value;
     const msg = $('#auth-message');
+    const submitButton = event.target.querySelector('button[type="submit"]');
     msg.innerHTML = '';
+    if (submitButton) submitButton.disabled = true;
     try {
-      if (mode === 'register') {
+      if (CLOUD_ENABLED) {
+        const client = ensureCloudClient();
+        const email = await usernameToEmail(username);
+        if (mode === 'register') {
+          if (username.length < 2) throw new Error('用户名至少 2 个字符');
+          const { data, error } = await client.auth.signUp({
+            email,
+            password,
+            options: { data: { username, display_name: username } }
+          });
+          if (error) throw error;
+          if (!data.session) {
+            throw new Error('注册请求已提交。请在 Supabase 关闭邮箱确认，或完成邮箱验证后再登录。');
+          }
+          await syncCloud();
+          toast(isAdmin(currentUser) ? '管理员账号已创建并登录' : '注册成功，已自动登录');
+        } else {
+          const { error } = await client.auth.signInWithPassword({ email, password });
+          if (error) throw new Error('用户名或密码不正确，或账号尚未注册。');
+          await syncCloud();
+          toast(`欢迎回来，${currentUser?.username || username}`);
+        }
+      } else if (mode === 'register') {
         if (username.length < 2) throw new Error('用户名至少 2 个字符');
         if (db.users.some(u => u.username.toLowerCase() === username.toLowerCase())) throw new Error('该用户名已被注册');
         const salt = uid('salt');
@@ -615,15 +798,25 @@
       closeModal();
       renderRoute();
     } catch (err) {
-      msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      msg.innerHTML = `<div class="form-error">${escapeHtml(err.message || '登录失败，请稍后重试')}</div>`;
+    } finally {
+      if (submitButton) submitButton.disabled = false;
     }
   }
 
-  function logout() {
+  async function logout() {
+    if (cloudReady && sb) {
+      try { await sb.auth.signOut(); } catch (e) { console.warn(e); }
+    }
     currentUser = null;
+    cloudReady = CLOUD_ENABLED ? false : cloudReady;
     localStorage.removeItem(SESSION_KEY);
     toast('已退出登录');
     go('#/');
+    if (CLOUD_ENABLED) {
+      try { await syncCloud(); } catch (e) { console.warn(e); }
+    }
+    renderRoute();
   }
 
   function requireLogin(action = '继续操作') {
@@ -633,22 +826,55 @@
     return false;
   }
 
-  function toggleLike(postId) {
+  async function toggleLike(postId) {
     if (!requireLogin('点赞')) return;
     const existing = db.likes.find(x => x.postId === postId && x.userId === currentUser.id);
-    if (existing) db.likes = db.likes.filter(x => x !== existing);
-    else db.likes.push({ id: uid('like'), postId, userId: currentUser.id, createdAt: new Date().toISOString() });
-    saveDB();
-    renderRoute();
+    try {
+      if (cloudReady) {
+        let query = sb.from('post_likes').delete().eq('post_id', postId).eq('user_id', currentUser.id);
+        if (!existing) {
+          query = sb.from('post_likes').insert({ post_id: postId, user_id: currentUser.id });
+        }
+        const { error } = await query;
+        if (error) throw error;
+        await syncCloud();
+      } else if (existing) {
+        db.likes = db.likes.filter(x => x !== existing);
+        saveDB();
+      } else {
+        db.likes.push({ id: uid('like'), postId, userId: currentUser.id, createdAt: new Date().toISOString() });
+        saveDB();
+      }
+      renderRoute();
+    } catch (err) {
+      toast(err.message || '点赞失败', 'error');
+    }
   }
-  function toggleFavorite(postId) {
+
+  async function toggleFavorite(postId) {
     if (!requireLogin('收藏')) return;
     const existing = db.favorites.find(x => x.postId === postId && x.userId === currentUser.id);
-    if (existing) db.favorites = db.favorites.filter(x => x !== existing);
-    else db.favorites.push({ id: uid('fav'), postId, userId: currentUser.id, createdAt: new Date().toISOString() });
-    saveDB();
-    toast(existing ? '已取消收藏' : '已加入收藏');
-    renderRoute();
+    try {
+      if (cloudReady) {
+        let query = sb.from('favorites').delete().eq('post_id', postId).eq('user_id', currentUser.id);
+        if (!existing) {
+          query = sb.from('favorites').insert({ post_id: postId, user_id: currentUser.id });
+        }
+        const { error } = await query;
+        if (error) throw error;
+        await syncCloud();
+      } else if (existing) {
+        db.favorites = db.favorites.filter(x => x !== existing);
+        saveDB();
+      } else {
+        db.favorites.push({ id: uid('fav'), postId, userId: currentUser.id, createdAt: new Date().toISOString() });
+        saveDB();
+      }
+      toast(existing ? '已取消收藏' : '已加入收藏');
+      renderRoute();
+    } catch (err) {
+      toast(err.message || '收藏失败', 'error');
+    }
   }
 
   async function submitComment(event, postId) {
@@ -657,40 +883,76 @@
     const input = $('#comment-input');
     const content = input.value.trim();
     if (!content) return;
-    db.comments.push({
-      id: uid('comment'), postId, userId: currentUser.id, authorName: currentUser.username,
-      authorRole: currentUser.role, content, createdAt: new Date().toISOString()
-    });
-    saveDB();
-    toast('评论已发布');
-    renderRoute();
+    try {
+      if (cloudReady) {
+        const { error } = await sb.from('comments').insert({
+          post_id: postId,
+          author_id: currentUser.id,
+          author_name: currentUser.username,
+          author_role: currentUser.role,
+          content
+        });
+        if (error) throw error;
+        await syncCloud();
+      } else {
+        db.comments.push({
+          id: uid('comment'), postId, userId: currentUser.id, authorName: currentUser.username,
+          authorRole: currentUser.role, content, createdAt: new Date().toISOString()
+        });
+        saveDB();
+      }
+      toast('评论已发布');
+      renderRoute();
+    } catch (err) {
+      toast(err.message || '评论发布失败', 'error');
+    }
   }
 
-  function deleteComment(commentId, postId) {
+  async function deleteComment(commentId, postId) {
     if (!requireLogin('删除评论')) return;
     const c = db.comments.find(x => x.id === commentId);
     if (!c) return;
     if (!isAdmin() && c.userId !== currentUser.id) return toast('没有删除权限', 'error');
     if (!confirm('确定删除这条评论吗？')) return;
-    db.comments = db.comments.filter(x => x.id !== commentId);
-    saveDB();
-    toast('评论已删除');
-    renderRoute();
+    try {
+      if (cloudReady) {
+        const { error } = await sb.from('comments').delete().eq('id', commentId);
+        if (error) throw error;
+        await syncCloud();
+      } else {
+        db.comments = db.comments.filter(x => x.id !== commentId);
+        saveDB();
+      }
+      toast('评论已删除');
+      renderRoute();
+    } catch (err) {
+      toast(err.message || '删除失败', 'error');
+    }
   }
 
-  function deletePost(postId) {
+  async function deletePost(postId) {
     if (!requireLogin('删除帖子')) return;
     const p = postById(postId);
     if (!p) return;
     if (!isAdmin() && p.authorId !== currentUser.id) return toast('没有删除权限', 'error');
     if (!confirm(`确定删除《${p.title}》吗？相关评论、点赞和收藏也会移除。`)) return;
-    db.posts = db.posts.filter(x => x.id !== postId);
-    db.comments = db.comments.filter(x => x.postId !== postId);
-    db.likes = db.likes.filter(x => x.postId !== postId);
-    db.favorites = db.favorites.filter(x => x.postId !== postId);
-    saveDB();
-    toast('帖子已删除');
-    go('#/');
+    try {
+      if (cloudReady) {
+        const { error } = await sb.from('posts').delete().eq('id', postId);
+        if (error) throw error;
+        await syncCloud();
+      } else {
+        db.posts = db.posts.filter(x => x.id !== postId);
+        db.comments = db.comments.filter(x => x.postId !== postId);
+        db.likes = db.likes.filter(x => x.postId !== postId);
+        db.favorites = db.favorites.filter(x => x.postId !== postId);
+        saveDB();
+      }
+      toast('帖子已删除');
+      go('#/');
+    } catch (err) {
+      toast(err.message || '删除失败', 'error');
+    }
   }
 
   function handleFiles(files) {
@@ -712,32 +974,133 @@
   async function submitPost(event) {
     event.preventDefault();
     if (!requireLogin('发帖')) return;
+    const submitButton = event.target.querySelector('button[type="submit"]');
     const title = $('#post-title').value.trim();
     const content = $('#post-content').value.trim();
     if (!title || !content) return toast('标题和正文不能为空', 'error');
+    if (submitButton) submitButton.disabled = true;
     const media = [];
     try {
-      for (const file of pendingFiles) {
-        const id = await mediaDB.put(file);
-        media.push({ id, name: file.name, type: file.type, size: file.size });
+      if (cloudReady) {
+        for (const file of pendingFiles) {
+          const safeName = file.name.replace(/[^\w.\-]+/g, '_').slice(-80) || 'media';
+          const path = `${currentUser.id}/${Date.now()}-${safeName}`;
+          const upload = await sb.storage.from('media').upload(path, file, {
+            contentType: file.type || 'application/octet-stream',
+            upsert: false
+          });
+          if (upload.error) throw upload.error;
+          const urlResult = sb.storage.from('media').getPublicUrl(path);
+          media.push({
+            id: path,
+            path,
+            url: urlResult.data.publicUrl,
+            name: file.name,
+            type: file.type,
+            size: file.size
+          });
+        }
+      } else {
+        for (const file of pendingFiles) {
+          const id = await mediaDB.put(file);
+          media.push({ id, name: file.name, type: file.type, size: file.size });
+        }
       }
-    } catch {
-      return toast('媒体保存失败，请尝试更小的文件', 'error');
+
+      const tags = $('#post-tags').value.split(/[,，]/).map(t => t.trim()).filter(Boolean);
+      const now = new Date().toISOString();
+      const payload = {
+        title, content, media, tags,
+        category: $('#post-category').value.trim() || tags[0] || '随笔',
+        excerpt: $('#post-excerpt').value.trim() || content.replace(/[#>*`\-]/g, '').slice(0, 180),
+        cover: '',
+        published_at: now,
+        created_at: now,
+        updated_at: now
+      };
+
+      let postId;
+      if (cloudReady) {
+        const { data, error } = await sb.from('posts').insert({
+          ...payload,
+          author_id: currentUser.id,
+          author_name: currentUser.username,
+          author_role: currentUser.role,
+          legacy: false
+        }).select('id').single();
+        if (error) throw error;
+        postId = data.id;
+        await syncCloud();
+      } else {
+        const post = {
+          ...payload,
+          id: uid('post'),
+          authorId: currentUser.id,
+          authorName: currentUser.username,
+          authorRole: currentUser.role,
+          publishedAt: now,
+          createdAt: now,
+          updatedAt: now
+        };
+        db.posts.push(post);
+        saveDB();
+        postId = post.id;
+      }
+
+      pendingFiles = [];
+      toast('帖子发布成功');
+      go(`#/post/${postId}`);
+    } catch (err) {
+      console.error(err);
+      toast(err.message || '发布失败，请检查网络、存储权限或文件大小', 'error');
+    } finally {
+      if (submitButton) submitButton.disabled = false;
     }
-    const tags = $('#post-tags').value.split(/[,，]/).map(t => t.trim()).filter(Boolean);
-    const now = new Date().toISOString();
-    const post = {
-      id: uid('post'), title, content, media, tags,
-      category: $('#post-category').value.trim() || tags[0] || '随笔',
-      excerpt: $('#post-excerpt').value.trim() || content.replace(/[#>*`\-]/g, '').slice(0, 180),
-      cover: '', authorId: currentUser.id, authorName: currentUser.username, authorRole: currentUser.role,
-      publishedAt: now, createdAt: now, updatedAt: now
-    };
-    db.posts.push(post);
-    saveDB();
-    pendingFiles = [];
-    toast('帖子发布成功');
-    go(`#/post/${post.id}`);
+  }
+
+  async function importLegacyPosts() {
+    if (!cloudReady || !isAdmin()) return toast('仅云端管理员可以导入旧文', 'error');
+    const seeds = seedPosts();
+    if (!seeds.length) return toast('没有找到旧文种子数据', 'error');
+    if (!confirm(`将把 ${seeds.length} 篇旧文章同步到云端，已导入的文章会按原 ID 更新。继续吗？`)) return;
+
+    const button = document.querySelector('[onclick="App.importLegacyPosts()"]');
+    if (button) { button.disabled = true; button.textContent = '正在导入…'; }
+    try {
+      const rows = seeds.map(p => ({
+        legacy_key: String(p.id),
+        author_id: null,
+        author_name: p.authorName || ADMIN_NAME,
+        author_role: p.authorRole === 'admin' ? 'admin' : 'legacy',
+        legacy_author: p.authorName || ADMIN_NAME,
+        title: p.title || '未命名文章',
+        excerpt: p.excerpt || '',
+        content: p.content || '',
+        category: p.category || '随笔',
+        tags: Array.isArray(p.tags) ? p.tags : [],
+        cover: p.cover || '',
+        media: Array.isArray(p.media) ? p.media : [],
+        legacy: true,
+        published_at: p.publishedAt || p.createdAt || new Date().toISOString(),
+        created_at: p.createdAt || p.publishedAt || new Date().toISOString(),
+        updated_at: p.updatedAt || p.createdAt || new Date().toISOString()
+      }));
+
+      const batchSize = 10;
+      for (let i = 0; i < rows.length; i += batchSize) {
+        const { error } = await sb.from('posts')
+          .upsert(rows.slice(i, i + batchSize), { onConflict: 'legacy_key' });
+        if (error) throw error;
+        if (button) button.textContent = `正在导入 ${Math.min(i + batchSize, rows.length)}/${rows.length}`;
+      }
+      await syncCloud();
+      toast(`已同步 ${rows.length} 篇旧文章`);
+      renderRoute();
+    } catch (err) {
+      console.error(err);
+      toast(err.message || '旧文导入失败，请确认已执行最新 schema.sql', 'error');
+      if (button) { button.disabled = false; button.textContent = '📥 同步旧博客文章到云端'; }
+    }
   }
 
   function setSearch(value) {
@@ -890,10 +1253,25 @@
   window.App = {
     go, openPost, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, logout,
     toggleLike, toggleFavorite, submitComment, deleteComment, deletePost, handleFiles, removeFile,
-    submitPost, locateWeather, toggleTheme
+    submitPost, importLegacyPosts, locateWeather, toggleTheme
   };
 
+  async function bootstrap() {
+    if (!location.hash) location.hash = '#/';
+    if (CLOUD_ENABLED) {
+      $('#app').innerHTML = cloudLoadingHtml();
+      try {
+        await syncCloud();
+      } catch (err) {
+        console.error('Supabase bootstrap failed', err);
+        cloudBootError = err?.message || '云端初始化失败';
+        $('#app').innerHTML = cloudErrorHtml(cloudBootError);
+        return;
+      }
+    }
+    renderRoute();
+  }
+
   initAi();
-  if (!location.hash) location.hash = '#/';
-  renderRoute();
+  bootstrap();
 })();

@@ -3,6 +3,19 @@
 
 create extension if not exists pgcrypto;
 
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  username text unique not null,
+  display_name text,
+  avatar_url text,
+  role text not null default 'user' check (role in ('user', 'admin')),
+  created_at timestamptz not null default now()
+);
+
+-- 用户名大小写不敏感唯一，避免 Jiarui Zhu / jiarui zhu 重复注册。
+create unique index if not exists profiles_username_lower_key
+  on public.profiles (lower(username));
+
 create or replace function public.is_admin(uid uuid default auth.uid())
 returns boolean
 language sql
@@ -16,19 +29,13 @@ as $$
   );
 $$;
 
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  username text unique not null,
-  display_name text,
-  avatar_url text,
-  role text not null default 'user' check (role in ('user', 'admin')),
-  created_at timestamptz not null default now()
-);
-
 create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
   author_id uuid references auth.users(id) on delete set null,
+  author_name text,
+  author_role text not null default 'user',
   legacy_author text,
+  legacy_key text unique,
   title text not null,
   excerpt text default '',
   content text not null default '',
@@ -41,6 +48,11 @@ create table if not exists public.posts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.posts add column if not exists author_name text;
+alter table public.posts add column if not exists author_role text not null default 'user';
+alter table public.posts add column if not exists legacy_key text;
+create unique index if not exists posts_legacy_key_key on public.posts(legacy_key) where legacy_key is not null;
 
 create table if not exists public.comments (
   id uuid primary key default gen_random_uuid(),
@@ -69,6 +81,7 @@ create table if not exists public.favorites (
 create index if not exists idx_posts_published on public.posts(published_at desc);
 create index if not exists idx_comments_post on public.comments(post_id, created_at);
 create index if not exists idx_likes_post on public.post_likes(post_id);
+create index if not exists idx_favorites_post on public.favorites(post_id);
 create index if not exists idx_favorites_user on public.favorites(user_id);
 
 alter table public.profiles enable row level security;
@@ -77,34 +90,49 @@ alter table public.comments enable row level security;
 alter table public.post_likes enable row level security;
 alter table public.favorites enable row level security;
 
+-- Supabase 新项目仍需显式授予表级权限；实际行级访问由下面的 RLS 策略控制。
+grant usage on schema public to anon, authenticated;
+grant select on public.profiles, public.posts, public.comments, public.post_likes, public.favorites to anon, authenticated;
+grant insert, update, delete on public.profiles, public.posts, public.comments, public.post_likes, public.favorites to authenticated;
+
 drop policy if exists "profiles are publicly readable" on public.profiles;
 create policy "profiles are publicly readable" on public.profiles
   for select using (true);
 
 drop policy if exists "users insert own profile" on public.profiles;
 create policy "users insert own profile" on public.profiles
-  for insert with check (auth.uid() = id);
+  for insert to authenticated
+  with check (auth.uid() = id and role = 'user');
 
 drop policy if exists "users update own profile" on public.profiles;
 create policy "users update own profile" on public.profiles
-  for update using (auth.uid() = id) with check (auth.uid() = id);
+  for update to authenticated
+  using (auth.uid() = id or public.is_admin())
+  with check (auth.uid() = id or public.is_admin());
 
 drop policy if exists "posts are publicly readable" on public.posts;
 create policy "posts are publicly readable" on public.posts
   for select using (true);
 
 drop policy if exists "authenticated users create posts" on public.posts;
-create policy "authenticated users create posts" on public.posts
-  for insert to authenticated with check (auth.uid() = author_id);
+drop policy if exists "users create own posts and admins import legacy" on public.posts;
+create policy "users create own posts and admins import legacy" on public.posts
+  for insert to authenticated
+  with check (
+    auth.uid() = author_id
+    or (public.is_admin() and legacy = true and author_id is null)
+  );
 
 drop policy if exists "owners or admins update posts" on public.posts;
 create policy "owners or admins update posts" on public.posts
-  for update using (auth.uid() = author_id or public.is_admin())
+  for update to authenticated
+  using (auth.uid() = author_id or public.is_admin())
   with check (auth.uid() = author_id or public.is_admin());
 
 drop policy if exists "owners or admins delete posts" on public.posts;
 create policy "owners or admins delete posts" on public.posts
-  for delete using (auth.uid() = author_id or public.is_admin());
+  for delete to authenticated
+  using (auth.uid() = author_id or public.is_admin());
 
 drop policy if exists "comments are publicly readable" on public.comments;
 create policy "comments are publicly readable" on public.comments
@@ -112,11 +140,13 @@ create policy "comments are publicly readable" on public.comments
 
 drop policy if exists "authenticated users create comments" on public.comments;
 create policy "authenticated users create comments" on public.comments
-  for insert to authenticated with check (auth.uid() = author_id);
+  for insert to authenticated
+  with check (auth.uid() = author_id);
 
 drop policy if exists "owners or admins delete comments" on public.comments;
 create policy "owners or admins delete comments" on public.comments
-  for delete using (auth.uid() = author_id or public.is_admin());
+  for delete to authenticated
+  using (auth.uid() = author_id or public.is_admin());
 
 drop policy if exists "likes are publicly readable" on public.post_likes;
 create policy "likes are publicly readable" on public.post_likes
@@ -128,9 +158,11 @@ create policy "users manage own likes" on public.post_likes
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+-- 收藏数在帖子卡片公开展示；仅本人可新增/删除自己的收藏关系。
 drop policy if exists "favorites are readable by owner" on public.favorites;
-create policy "favorites are readable by owner" on public.favorites
-  for select to authenticated using (auth.uid() = user_id);
+drop policy if exists "favorites are publicly readable" on public.favorites;
+create policy "favorites are publicly readable" on public.favorites
+  for select using (true);
 
 drop policy if exists "users manage own favorites" on public.favorites;
 create policy "users manage own favorites" on public.favorites
@@ -148,10 +180,10 @@ declare
   desired_username text;
   desired_role text := 'user';
 begin
-  desired_username := coalesce(
+  desired_username := trim(coalesce(
     nullif(new.raw_user_meta_data ->> 'username', ''),
     split_part(new.email, '@', 1)
-  );
+  ));
 
   if lower(desired_username) = lower('Jiarui Zhu') then
     desired_role := 'admin';
@@ -216,3 +248,7 @@ create policy "owners or admins delete media" on storage.objects
       or public.is_admin()
     )
   );
+
+-- 重要：本站使用“用户名 + 密码”登录，前端会把用户名映射为合成邮箱。
+-- 请在 Supabase Dashboard → Authentication → Providers → Email 中关闭
+-- “Confirm email”，否则新注册用户需要邮箱验证后才能登录。
