@@ -8,6 +8,9 @@ create table if not exists public.profiles (
   username text unique not null,
   display_name text,
   avatar_url text,
+  bio text not null default '',
+  gender text not null default '',
+  age integer,
   role text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now()
 );
@@ -252,3 +255,72 @@ create policy "owners or admins delete media" on storage.objects
 -- 重要：本站使用“用户名 + 密码”登录，前端会把用户名映射为合成邮箱。
 -- 请在 Supabase Dashboard → Authentication → Providers → Email 中关闭
 -- “Confirm email”，否则新注册用户需要邮箱验证后才能登录。
+
+-- 2026-12-30：个人资料扩展、互相关注和私信。
+alter table public.profiles add column if not exists bio text not null default '';
+alter table public.profiles add column if not exists gender text not null default '';
+alter table public.profiles add column if not exists age integer;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'profiles_age_range'
+  ) then
+    alter table public.profiles
+      add constraint profiles_age_range check (age is null or (age between 1 and 120));
+  end if;
+end $$;
+
+create table if not exists public.follows (
+  id uuid primary key default gen_random_uuid(),
+  follower_id uuid not null references auth.users(id) on delete cascade,
+  following_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (follower_id, following_id),
+  check (follower_id <> following_id)
+);
+
+create table if not exists public.direct_messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null references auth.users(id) on delete cascade,
+  recipient_id uuid not null references auth.users(id) on delete cascade,
+  content text not null check (char_length(content) between 1 and 2000),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_follows_follower on public.follows(follower_id, created_at desc);
+create index if not exists idx_follows_following on public.follows(following_id, created_at desc);
+create index if not exists idx_dm_sender on public.direct_messages(sender_id, created_at);
+create index if not exists idx_dm_recipient on public.direct_messages(recipient_id, created_at);
+create index if not exists idx_dm_pair on public.direct_messages(least(sender_id, recipient_id), greatest(sender_id, recipient_id), created_at);
+
+alter table public.follows enable row level security;
+alter table public.direct_messages enable row level security;
+
+grant select on public.follows, public.direct_messages to anon, authenticated;
+grant insert, delete on public.follows to authenticated;
+grant insert on public.direct_messages to authenticated;
+
+drop policy if exists "follows are publicly readable" on public.follows;
+create policy "follows are publicly readable" on public.follows
+  for select using (true);
+
+drop policy if exists "users create own follows" on public.follows;
+create policy "users create own follows" on public.follows
+  for insert to authenticated
+  with check (auth.uid() = follower_id and follower_id <> following_id);
+
+drop policy if exists "users delete own follows" on public.follows;
+create policy "users delete own follows" on public.follows
+  for delete to authenticated
+  using (auth.uid() = follower_id);
+
+drop policy if exists "participants read own messages" on public.direct_messages;
+create policy "participants read own messages" on public.direct_messages
+  for select to authenticated
+  using (auth.uid() = sender_id or auth.uid() = recipient_id);
+
+drop policy if exists "senders create messages" on public.direct_messages;
+create policy "senders create messages" on public.direct_messages
+  for insert to authenticated
+  with check (auth.uid() = sender_id and sender_id <> recipient_id);

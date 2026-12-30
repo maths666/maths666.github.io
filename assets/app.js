@@ -6,7 +6,7 @@
   const SESSION_KEY = 'origin_community_session_v4';
   const THEME_KEY = 'origin_theme';
   const ADMIN_NAME = 'Jiarui Zhu';
-  const CLOUD_URL = CFG.cloudDriveUrl || 'https://silver.yukaidi.com/profile/YXP8Uk';
+  const CLOUD_URL = CFG.cloudDriveUrl || 'https://silver.yukaidi.com/';
   const SUPABASE_URL = CFG.supabaseUrl || '';
   const SUPABASE_ANON_KEY = CFG.supabaseAnonKey || '';
   const CLOUD_ENABLED = !!(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
@@ -93,6 +93,8 @@
     db.comments = Array.isArray(db.comments) ? db.comments : [];
     db.likes = Array.isArray(db.likes) ? db.likes : [];
     db.favorites = Array.isArray(db.favorites) ? db.favorites : [];
+    db.follows = Array.isArray(db.follows) ? db.follows : [];
+    db.messages = Array.isArray(db.messages) ? db.messages : [];
     db.settings = db.settings || {};
 
     const seeds = seedPosts();
@@ -147,7 +149,31 @@
     return {
       id: row.id,
       username: row.username || row.display_name || '社区成员',
+      displayName: row.display_name || row.username || '社区成员',
+      avatarUrl: row.avatar_url || '',
+      age: row.age ?? null,
+      gender: row.gender || '',
+      bio: row.bio || '',
       role: row.role || 'user',
+      createdAt: row.created_at
+    };
+  }
+
+  function mapFollow(row) {
+    return {
+      id: row.id,
+      followerId: row.follower_id,
+      followingId: row.following_id,
+      createdAt: row.created_at
+    };
+  }
+
+  function mapMessage(row) {
+    return {
+      id: row.id,
+      senderId: row.sender_id,
+      recipientId: row.recipient_id,
+      content: row.content || '',
       createdAt: row.created_at
     };
   }
@@ -215,12 +241,16 @@
       profile = mapProfile(profileResult.data);
     }
 
-    const [profilesResult, postsResult, commentsResult, likesResult, favoritesResult] = await Promise.all([
+    const [profilesResult, postsResult, commentsResult, likesResult, favoritesResult, followsResult, messagesResult] = await Promise.all([
       client.from('profiles').select('*').order('created_at', { ascending: true }).limit(5000),
       client.from('posts').select('*').order('published_at', { ascending: false }).limit(1000),
       client.from('comments').select('*').order('created_at', { ascending: true }).limit(5000),
       client.from('post_likes').select('post_id,user_id,created_at').limit(20000),
-      client.from('favorites').select('post_id,user_id,created_at').limit(20000)
+      client.from('favorites').select('post_id,user_id,created_at').limit(20000),
+      client.from('follows').select('*').limit(50000),
+      authUser
+        ? client.from('direct_messages').select('*').or(`sender_id.eq.${authUser.id},recipient_id.eq.${authUser.id}`).order('created_at', { ascending: true }).limit(20000)
+        : Promise.resolve({ data: [], error: null })
     ]);
 
     if (profilesResult.error) throw profilesResult.error;
@@ -228,6 +258,8 @@
     if (commentsResult.error) throw commentsResult.error;
     if (likesResult.error) throw likesResult.error;
     if (favoritesResult.error) throw favoritesResult.error;
+    if (followsResult.error) throw followsResult.error;
+    if (messagesResult.error) throw messagesResult.error;
 
     db.users = (profilesResult.data || []).map(mapProfile);
     db.posts = (postsResult.data || []).map(mapPost);
@@ -242,10 +274,17 @@
       userId: row.user_id,
       createdAt: row.created_at
     }));
+    db.follows = (followsResult.data || []).map(mapFollow);
+    db.messages = (messagesResult.data || []).map(mapMessage);
 
     currentUser = authUser ? {
       id: authUser.id,
       username: profile?.username || authUser.user_metadata?.username || authUser.email?.split('@')[0] || '社区成员',
+      displayName: profile?.displayName || profile?.username || authUser.user_metadata?.display_name || '社区成员',
+      avatarUrl: profile?.avatarUrl || '',
+      age: profile?.age ?? null,
+      gender: profile?.gender || '',
+      bio: profile?.bio || '',
       role: profile?.role || 'user',
       createdAt: profile?.createdAt || authUser.created_at
     } : null;
@@ -297,6 +336,8 @@
   let searchQuery = '';
   let activeTag = '';
   let pendingFiles = [];
+  let captchaPassed = false;
+  let profileAvatarFile = null;
   let aiBusy = false;
   let weatherCache = null;
 
@@ -330,6 +371,52 @@
   function commentCount(postId) { return db.comments.filter(x => x.postId === postId).length; }
   function hasLiked(postId) { return currentUser && db.likes.some(x => x.postId === postId && x.userId === currentUser.id); }
   function hasFaved(postId) { return currentUser && db.favorites.some(x => x.postId === postId && x.userId === currentUser.id); }
+  function userById(id) { return db.users.find(u => u.id === id) || null; }
+  function profileName(id, fallback = '社区成员') { return userById(id)?.displayName || userById(id)?.username || fallback; }
+  function sameAuthorName(left, right) {
+    return String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+  }
+  function postBelongsToUser(post, user) {
+    if (!post || !user) return false;
+    if (post.authorId && user.id && post.authorId === user.id) return true;
+    return [user.username, user.displayName].some(name =>
+      sameAuthorName(post.authorName, name) || sameAuthorName(post.legacyAuthor, name)
+    );
+  }
+  function authorUserId(post) {
+    if (!post) return '';
+    if (post.authorId) return post.authorId;
+    const matched = db.users.find(u => [u.username, u.displayName].some(name =>
+      sameAuthorName(post.authorName, name) || sameAuthorName(post.legacyAuthor, name)
+    ));
+    return matched?.id || '';
+  }
+  function isFollowing(targetId) {
+    return !!currentUser && !!targetId && db.follows.some(f => f.followerId === currentUser.id && f.followingId === targetId);
+  }
+  function isMutualFollow(targetId) {
+    return !!currentUser && isFollowing(targetId) && db.follows.some(f => f.followerId === targetId && f.followingId === currentUser.id);
+  }
+  function followerCount(userId) { return db.follows.filter(f => f.followingId === userId).length; }
+  function followingCount(userId) { return db.follows.filter(f => f.followerId === userId).length; }
+  function conversationWith(userId) {
+    if (!currentUser || !userId) return [];
+    return db.messages
+      .filter(m => (m.senderId === currentUser.id && m.recipientId === userId) || (m.senderId === userId && m.recipientId === currentUser.id))
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  }
+  function conversationPartners() {
+    if (!currentUser) return [];
+    const ids = new Set();
+    db.messages.forEach(m => {
+      if (m.senderId === currentUser.id) ids.add(m.recipientId);
+      if (m.recipientId === currentUser.id) ids.add(m.senderId);
+    });
+    return [...ids].map(id => {
+      const messages = conversationWith(id);
+      return { user: userById(id), last: messages[messages.length - 1] };
+    }).filter(x => x.user).sort((a, b) => new Date(b.last?.createdAt || 0) - new Date(a.last?.createdAt || 0));
+  }
 
   function visiblePosts() {
     const q = searchQuery.trim().toLowerCase();
@@ -349,33 +436,52 @@
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 18);
   }
 
-  function avatarHtml(name, cls = 'avatar') {
+  function avatarHtml(name, cls = 'avatar', avatarUrl = '') {
+    const url = String(avatarUrl || '').trim();
+    if (url) {
+      return `<div class="${cls}" aria-hidden="true"><img src="${escapeAttr(url)}" alt="${escapeHtml(name || '用户头像')}" loading="lazy"></div>`;
+    }
     return `<div class="${cls}" aria-hidden="true">${escapeHtml(initials(name))}</div>`;
+  }
+  function avatarForUser(userOrId, cls = 'avatar') {
+    const user = typeof userOrId === 'object' ? userOrId : userById(userOrId);
+    const name = user?.displayName || user?.username || (typeof userOrId === 'string' ? '社区成员' : userOrId);
+    return avatarHtml(name, cls, user?.avatarUrl);
+  }
+  function fallbackCoverInner(post = {}) {
+    const category = post.category || '文章';
+    const character = String(post.title || category || '文').trim().slice(0, 1).toUpperCase();
+    return `<span class="cover-cat">${escapeHtml(category)}</span><span class="cover-index">${escapeHtml(character)}</span>`;
   }
   function coverHtml(post, large = false) {
     const media = (post.media || []).find(m => m.type?.startsWith('image/'));
     const src = coverUrl(post.cover);
+    const sizeClass = large ? 'detail-cover' : 'post-cover';
     if (src) {
-      return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img src="${escapeAttr(src)}" alt="${escapeHtml(post.title)}" loading="lazy" onerror="this.style.display='none';this.parentElement.classList.add('cover-fallback');this.parentElement.innerHTML='${categoryEmoji(post.category)}'"></div>`;
+      return `<div class="${sizeClass}"><img src="${escapeAttr(src)}" alt="${escapeHtml(post.title)}" loading="lazy" onerror="window.App && App.coverImageError(this, ${JSON.stringify(post.category || '文章')}, ${JSON.stringify(post.title || '')})"></div>`;
     }
     if (media?.url) {
-      return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img src="${escapeAttr(media.url)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
+      return `<div class="${sizeClass}"><img src="${escapeAttr(media.url)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
     }
     if (media?.id) {
-      return `<div class="${large ? 'detail-cover' : 'post-cover'}"><img data-media="${escapeHtml(media.id)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
+      return `<div class="${sizeClass}"><img data-media="${escapeHtml(media.id)}" alt="${escapeHtml(post.title)}" loading="lazy"></div>`;
     }
-    return `<div class="${large ? 'detail-cover cover-fallback' : 'post-cover cover-fallback'}">${categoryEmoji(post.category)}</div>`;
+    return `<div class="${sizeClass} cover-fallback">${fallbackCoverInner(post)}</div>`;
   }
 
   function postCard(p) {
     const liked = hasLiked(p.id);
     const faved = hasFaved(p.id);
+    const authorId = authorUserId(p);
     return `
       <article class="post-card" onclick="App.openPost('${p.id}')">
         ${coverHtml(p)}
         <div class="post-body">
           <div class="post-meta">
-            <span class="author">${escapeHtml(p.authorName || '匿名')}</span>
+            ${authorId ? avatarForUser(authorId, 'avatar') : avatarHtml(p.authorName, 'avatar')}
+            ${authorId
+              ? `<button class="user-link" onclick="event.stopPropagation();App.openUser('${authorId}')">${escapeHtml(profileName(authorId, p.authorName || '匿名'))}</button>`
+              : `<span class="author">${escapeHtml(p.authorName || '匿名')}</span>`}
             ${p.authorRole === 'admin' || p.authorName === ADMIN_NAME ? '<span class="tag">管理员</span>' : ''}
             <span class="dot"></span><time>${formatDate(p.publishedAt || p.createdAt)}</time>
             <span class="dot"></span><span>${escapeHtml(p.category || '随笔')}</span>
@@ -484,34 +590,135 @@
       <div class="feed">${posts.length ? posts.map(postCard).join('') : `<div class="empty"><div class="big">⭐</div><h3>还没有收藏</h3><p>看到喜欢的帖子，点星标保存到这里。</p><button class="btn btn-primary" onclick="App.go('#/explore')">去探索</button></div>`}</div>`;
   }
 
+  function profileStatsHtml(user, postCount) {
+    const followers = followerCount(user.id);
+    const following = followingCount(user.id);
+    return `
+      <div class="social-stats">
+        <span><b>${postCount}</b>帖子</span>
+        <span><b>${followers}</b>粉丝</span>
+        <span><b>${following}</b>关注</span>
+      </div>`;
+  }
+
+  function profileMetaHtml(user) {
+    const items = [];
+    if (user.gender) items.push(`性别：${escapeHtml(user.gender)}`);
+    if (user.age) items.push(`年龄：${Number(user.age)}`);
+    items.push(`加入于 ${formatDate(user.createdAt)}`);
+    return `<div class="profile-meta">${items.map(x => `<span>${x}</span>`).join('')}</div>`;
+  }
+
   function renderProfile() {
     if (!currentUser) return requireAuthView('登录后查看个人主页');
-    const mine = db.posts.filter(p => p.authorId === currentUser.id);
+    const mine = db.posts.filter(p => postBelongsToUser(p, currentUser));
     const favs = db.favorites.filter(f => f.userId === currentUser.id).length;
     const likes = db.likes.filter(l => l.userId === currentUser.id).length;
     const comments = db.comments.filter(c => c.userId === currentUser.id).length;
     return `
       <section class="profile-card">
-        <div class="profile-hero">
-          ${avatarHtml(currentUser.username, 'avatar')}
-          <div style="flex:1;min-width:220px">
-            <h1>${escapeHtml(currentUser.username)} ${isAdmin() ? '<span class="tag" style="font-size:12px">👑 管理员</span>' : ''}</h1>
-            <p>${isAdmin() ? '拥有帖子与评论管理最高权限' : '社区成员'} · 加入于 ${formatDate(currentUser.createdAt)}</p>
+        <div class="profile-cover-row">
+          ${currentUser.avatarUrl
+            ? `<img class="profile-avatar-xl" src="${escapeAttr(currentUser.avatarUrl)}" alt="${escapeHtml(currentUser.username)}">`
+            : `<div class="profile-avatar-fallback">${escapeHtml(initials(currentUser.username))}</div>`}
+          <div class="profile-main">
+            <div class="profile-name-line">
+              <h1>${escapeHtml(currentUser.displayName || currentUser.username)}</h1>
+              ${isAdmin() ? '<span class="tag">管理员</span>' : ''}
+            </div>
+            ${currentUser.bio ? `<p class="profile-bio">${escapeHtml(currentUser.bio)}</p>` : '<p class="profile-bio" style="color:var(--muted-2)">还没有填写个人简介。</p>'}
+            ${profileMetaHtml(currentUser)}
+            ${profileStatsHtml(currentUser, mine.length)}
           </div>
-          <button class="btn btn-danger" onclick="App.logout()">退出登录</button>
+          <div class="profile-actions">
+            <button class="btn btn-primary" onclick="App.openProfileEditor()">编辑资料</button>
+            <button class="btn" onclick="App.go('#/messages')">私信</button>
+            <button class="btn btn-danger" onclick="App.logout()">退出</button>
+          </div>
         </div>
         <div class="profile-stats">
-          <div class="stat-box"><b>${mine.length}</b><small>帖子</small></div>
           <div class="stat-box"><b>${comments}</b><small>评论</small></div>
           <div class="stat-box"><b>${likes}</b><small>点赞</small></div>
           <div class="stat-box"><b>${favs}</b><small>收藏</small></div>
+          <div class="stat-box"><b>${followerCount(currentUser.id)}</b><small>粉丝</small></div>
         </div>
       </section>
       <div class="page-head" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
         <h1 style="margin:0">我发布的内容</h1>
-        ${cloudReady && isAdmin() ? `<button class="btn" onclick="App.importLegacyPosts()">📥 同步旧博客文章到云端</button>` : ''}
+        ${cloudReady && isAdmin() ? `<button class="btn" onclick="App.importLegacyPosts()">同步旧博客文章到云端</button>` : ''}
       </div>
-      <div class="feed">${mine.length ? mine.map(postCard).join('') : `<div class="empty"><div class="big">✍️</div><h3>还没有帖子</h3><button class="btn btn-primary" onclick="App.goCompose()">写第一篇</button></div>`}</div>`;
+      <div class="feed">${mine.length ? mine.map(postCard).join('') : `<div class="empty"><h3>还没有帖子</h3><button class="btn btn-primary" onclick="App.goCompose()">写第一篇</button></div>`}</div>`;
+  }
+
+  function renderUser(userId) {
+    const user = userById(userId);
+    if (!user) {
+      return `<div class="empty"><h3>用户不存在</h3><p>该用户可能已注销，或资料尚未同步。</p><button class="btn btn-primary" onclick="App.go('#/')">返回首页</button></div>`;
+    }
+    const posts = db.posts.filter(p => postBelongsToUser(p, user));
+    const own = currentUser?.id === userId;
+    const following = isFollowing(userId);
+    const mutual = isMutualFollow(userId);
+    return `
+      <section class="profile-card">
+        <div class="profile-cover-row">
+          ${user.avatarUrl
+            ? `<img class="profile-avatar-xl" src="${escapeAttr(user.avatarUrl)}" alt="${escapeHtml(user.username)}">`
+            : `<div class="profile-avatar-fallback">${escapeHtml(initials(user.displayName || user.username))}</div>`}
+          <div class="profile-main">
+            <div class="profile-name-line">
+              <h1>${escapeHtml(user.displayName || user.username)}</h1>
+              ${user.role === 'admin' ? '<span class="tag">管理员</span>' : ''}
+              ${mutual ? '<span class="mutual-pill">互相关注</span>' : ''}
+            </div>
+            ${user.bio ? `<p class="profile-bio">${escapeHtml(user.bio)}</p>` : '<p class="profile-bio" style="color:var(--muted-2)">这个人还没有填写简介。</p>'}
+            ${profileMetaHtml(user)}
+            ${profileStatsHtml(user, posts.length)}
+          </div>
+          ${own ? `<div class="profile-actions"><button class="btn btn-primary" onclick="App.go('#/profile')">管理我的主页</button></div>` : currentUser ? `
+            <div class="profile-actions">
+              <button class="btn ${following ? 'follow-btn following' : 'btn-primary'}" onclick="App.toggleFollow('${userId}')">${following ? (mutual ? '互相关注' : '已关注') : '关注'}</button>
+              <button class="btn" onclick="App.openThread('${userId}')">发私信</button>
+            </div>` : `<div class="profile-actions"><button class="btn btn-primary" onclick="App.openAuth('login')">登录后互动</button></div>`}
+        </div>
+      </section>
+      <div class="page-head"><h1>发布的内容</h1></div>
+      <div class="feed">${posts.length ? posts.map(postCard).join('') : `<div class="empty"><h3>还没有公开发帖</h3></div>`}</div>`;
+  }
+
+  function renderMessages(activeUserId = '') {
+    if (!currentUser) return requireAuthView('登录后查看私信');
+    const partners = conversationPartners();
+    const activeUser = activeUserId ? userById(activeUserId) : null;
+    if (activeUserId && !activeUser) {
+      return `<div class="empty"><h3>会话用户不存在</h3><button class="btn btn-primary" onclick="App.go('#/messages')">返回私信列表</button></div>`;
+    }
+    const messages = activeUser ? conversationWith(activeUser.id) : [];
+    return `
+      <div class="page-head"><h1>私信</h1><p>仅登录用户可发送私信，消息保存在当前云端项目中。</p></div>
+      <section class="message-layout">
+        <div class="conversation-list">
+          ${partners.length ? partners.map(({ user, last }) => `
+            <button class="conversation-item ${activeUserId === user.id ? 'active' : ''}" onclick="App.openThread('${user.id}')">
+              ${avatarForUser(user, 'avatar')}
+              <span><strong>${escapeHtml(user.displayName || user.username)}</strong><small>${escapeHtml(last?.content || '')}</small></span>
+            </button>`).join('') : '<div class="thread-empty">还没有会话。可从用户主页点击“发私信”。</div>'}
+        </div>
+        <div class="thread">
+          ${activeUser ? `
+            <div class="thread-head">
+              <button class="user-link" onclick="App.openUser('${activeUser.id}')">${escapeHtml(activeUser.displayName || activeUser.username)}</button>
+              ${isMutualFollow(activeUser.id) ? '<span class="mutual-pill" style="margin-left:8px">互相关注</span>' : ''}
+            </div>
+            <div class="thread-messages" id="thread-messages">
+              ${messages.length ? messages.map(m => `<div class="dm-bubble ${m.senderId === currentUser.id ? 'mine' : ''}">${escapeHtml(m.content)}<span class="dm-time">${timeAgo(m.createdAt)}</span></div>`).join('') : '<div class="thread-empty">开始你们的第一次对话。</div>'}
+            </div>
+            <form class="thread-composer" onsubmit="App.sendMessage(event,'${activeUser.id}')">
+              <input id="dm-input" maxlength="2000" required placeholder="输入私信内容，Enter 发送">
+              <button class="btn btn-primary" type="submit">发送</button>
+            </form>` : '<div class="thread-empty">选择左侧会话，或进入用户主页发起私信。</div>'}
+        </div>
+      </section>`;
   }
 
   function renderPost(id) {
@@ -519,7 +726,8 @@
     if (!p) return `<div class="empty"><div class="big">🧭</div><h3>帖子不存在</h3><button class="btn btn-primary" onclick="App.go('#/')">返回首页</button></div>`;
     const liked = hasLiked(id);
     const faved = hasFaved(id);
-    const canManage = isAdmin() || (currentUser && p.authorId === currentUser.id);
+    const authorId = authorUserId(p);
+    const canManage = isAdmin() || (currentUser && postBelongsToUser(p, currentUser));
     const rendered = window.DOMPurify && window.marked
       ? DOMPurify.sanitize(marked.parse(p.content || ''))
       : escapeHtml(p.content || '').replace(/\n/g, '<br>');
@@ -528,9 +736,11 @@
       <article class="detail-card">
         ${coverHtml(p, true)}
         <div class="post-meta">
-          ${avatarHtml(p.authorName)}
-          <span class="author">${escapeHtml(p.authorName || '匿名')}</span>
-          ${p.authorRole === 'admin' || p.authorName === ADMIN_NAME ? '<span class="tag">👑 管理员</span>' : ''}
+          ${authorId ? avatarForUser(authorId) : avatarHtml(p.authorName)}
+          ${authorId
+            ? `<button class="user-link" onclick="App.openUser('${authorId}')">${escapeHtml(profileName(authorId, p.authorName || '匿名'))}</button>`
+            : `<span class="author">${escapeHtml(p.authorName || '匿名')}</span>`}
+          ${p.authorRole === 'admin' || p.authorName === ADMIN_NAME ? '<span class="tag">管理员</span>' : ''}
           <span class="dot"></span><time>${formatDate(p.publishedAt || p.createdAt)}</time>
           <span class="dot"></span><span>${escapeHtml(p.category || '随笔')}</span>
           ${canManage ? `<button class="btn btn-sm btn-danger" style="margin-left:auto" onclick="App.deletePost('${p.id}')">删除帖子</button>` : ''}
@@ -558,10 +768,12 @@
           </form>` : `<div class="empty" style="padding:24px"><p>登录后参与评论</p><button class="btn btn-primary btn-sm" onclick="App.openAuth('login')">登录</button></div>`}
           <div>${commentsFor(id).map(c => `
             <div class="comment">
-              ${avatarHtml(c.authorName)}
+              ${c.userId ? avatarForUser(c.userId) : avatarHtml(c.authorName)}
               <div class="comment-bubble" style="flex:1">
                 <div class="comment-head">
-                  <strong>${escapeHtml(c.authorName)}</strong>
+                  ${c.userId
+                    ? `<button class="user-link" onclick="App.openUser('${c.userId}')">${escapeHtml(profileName(c.userId, c.authorName))}</button>`
+                    : `<strong>${escapeHtml(c.authorName)}</strong>`}
                   ${c.authorRole === 'admin' || c.authorName === ADMIN_NAME ? '<span class="tag">管理员</span>' : ''}
                   <time>${timeAgo(c.createdAt)}</time>
                   ${(isAdmin() || (currentUser && c.userId === currentUser.id)) ? `<button class="btn btn-sm btn-danger" style="margin-left:auto" onclick="App.deleteComment('${c.id}','${id}')">删除</button>` : ''}
@@ -596,7 +808,7 @@
       <div id="weather-slot">${weatherRail()}</div>
       <div class="rail-card">
         <h3>热门讨论</h3>
-        <div class="mini-list">${hot.map(p => `<div class="mini-post" onclick="App.openPost('${p.id}')">${p.cover ? `<img class="mini-thumb" src="${escapeAttr(coverUrl(p.cover))}" alt="">` : `<div class="mini-thumb" style="display:grid;place-items:center">${categoryEmoji(p.category)}</div>`}<div><strong>${escapeHtml(p.title)}</strong><small>💬 ${commentCount(p.id)} · ❤️ ${likeCount(p.id)}</small></div></div>`).join('')}</div>
+        <div class="mini-list">${hot.map(p => `<div class="mini-post" onclick="App.openPost('${p.id}')">${p.cover ? `<img class="mini-thumb" src="${escapeAttr(coverUrl(p.cover))}" alt="">` : `<div class="mini-thumb" style="display:grid;place-items:center;font-weight:700">${escapeHtml((p.title || p.category || '文').slice(0, 1))}</div>`}<div><strong>${escapeHtml(p.title)}</strong><small>${commentCount(p.id)} 评论 · ${likeCount(p.id)} 赞</small></div></div>`).join('')}</div>
       </div>
       <div class="cloud-card">
         <strong>☁️ Origin 云盘</strong>
@@ -614,8 +826,8 @@
   function renderShell(mainHtml) {
     const userBlock = currentUser ? `
       <div class="user-chip">
-        ${avatarHtml(currentUser.username)}
-        <div class="meta"><strong>${escapeHtml(currentUser.username)}</strong><small>${isAdmin() ? '👑 管理员' : '社区成员'}</small></div>
+        ${avatarHtml(currentUser.username, 'avatar', currentUser.avatarUrl)}
+        <div class="meta"><strong>${escapeHtml(currentUser.displayName || currentUser.username)}</strong><small>${isAdmin() ? '管理员' : '社区成员'}</small></div>
         <button class="icon-btn" title="个人主页" onclick="App.go('#/profile')">›</button>
       </div>` : `
       <button class="btn btn-primary btn-block" onclick="App.openAuth('login')">登录 / 注册</button>`;
@@ -631,7 +843,8 @@
           ${navItem('#/explore', '🧭', '探索')}
           ${navItem('#/compose', '✍️', '发帖')}
           ${navItem('#/favorites', '⭐', '收藏', currentUser ? `<span class="nav-badge">${db.favorites.filter(f => f.userId === currentUser.id).length}</span>` : '')}
-          ${navItem('#/profile', '👤', '我的')}
+          ${navItem('#/messages', '✉', '私信')}
+          ${navItem('#/profile', '○', '我的')}
         </nav>
         <div class="sidebar-bottom">
           <div class="cloud-card">
@@ -659,7 +872,8 @@
         <button onclick="App.go('#/explore')"><span class="ico">🧭</span>探索</button>
         <button onclick="App.go('#/compose')"><span class="ico">✍️</span>发帖</button>
         <button onclick="App.go('#/favorites')"><span class="ico">⭐</span>收藏</button>
-        <button onclick="App.go('#/profile')"><span class="ico">👤</span>我的</button>
+        <button onclick="App.go('#/messages')"><span class="ico">✉</span>私信</button>
+        <button onclick="App.go('#/profile')"><span class="ico">○</span>我的</button>
       </nav>`;
 
     hydrateMedia($('#app'));
@@ -693,12 +907,16 @@
     else if (parts[0] === 'explore') html = renderExplore();
     else if (parts[0] === 'compose') html = renderCompose();
     else if (parts[0] === 'favorites') html = renderFavorites();
+    else if (parts[0] === 'messages') html = renderMessages(parts[1] ? decodeURIComponent(parts[1]) : '');
     else if (parts[0] === 'profile') html = renderProfile();
+    else if (parts[0] === 'user' && parts[1]) html = renderUser(decodeURIComponent(parts[1]));
     else if (parts[0] === 'post' && parts[1]) html = renderPost(decodeURIComponent(parts[1]));
     else html = renderHome();
 
     renderShell(html);
     if (!parts.length || parts[0] === 'explore') renderFeed();
+    const thread = $('#thread-messages');
+    if (thread) thread.scrollTop = thread.scrollHeight;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -729,13 +947,70 @@
           <form onsubmit="App.submitAuth(event,'${mode}')">
             <div class="field"><label>用户名</label><input id="auth-username" autocomplete="username" maxlength="30" required placeholder="例如：Jiarui Zhu"></div>
             <div class="field"><label>密码</label><input id="auth-password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="6" required placeholder="至少 6 位"></div>
+            ${mode === 'register' ? `
+              <div class="captcha" id="register-captcha">
+                <div class="captcha-title"><span id="captcha-label">拖动滑块完成人机验证</span><span>基础验证</span></div>
+                <div class="captcha-track" id="captcha-track">
+                  <div class="captcha-fill" id="captcha-fill"></div>
+                  <div class="captcha-handle" id="captcha-handle" role="slider" aria-label="拖动完成验证" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">→</div>
+                </div>
+              </div>` : ''}
             <div id="auth-message"></div>
             <button class="btn btn-primary btn-block" type="submit">${mode === 'login' ? '登录' : '创建账号'}</button>
           </form>
           <p class="modal-note">${CLOUD_ENABLED ? '账号由 Supabase Auth 安全管理，帖子、评论、点赞和收藏可跨设备同步。' : '当前未配置云端后端，账号仅以加盐哈希保存在当前浏览器。'}</p>
         </div>
       </div>`;
-    setTimeout(() => $('#auth-username')?.focus(), 50);
+    captchaPassed = false;
+    setTimeout(() => {
+      $('#auth-username')?.focus();
+      if (mode === 'register') initCaptcha();
+    }, 50);
+  }
+
+  function initCaptcha() {
+    const box = $('#register-captcha');
+    const track = $('#captcha-track');
+    const handle = $('#captcha-handle');
+    const fill = $('#captcha-fill');
+    const label = $('#captcha-label');
+    if (!box || !track || !handle || !fill) return;
+    let dragging = false;
+    let startX = 0;
+    let startLeft = 0;
+    const maxLeft = () => Math.max(0, track.clientWidth - handle.offsetWidth - 2);
+    const setLeft = x => {
+      const left = clamp(x, 0, maxLeft());
+      handle.style.left = `${left}px`;
+      fill.style.width = `${left + handle.offsetWidth}px`;
+      handle.setAttribute('aria-valuenow', String(Math.round(left / Math.max(1, maxLeft()) * 100)));
+      return left;
+    };
+    handle.addEventListener('pointerdown', e => {
+      if (captchaPassed) return;
+      dragging = true;
+      startX = e.clientX;
+      startLeft = parseFloat(handle.style.left || '0');
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener('pointermove', e => {
+      if (!dragging || captchaPassed) return;
+      const left = setLeft(startLeft + e.clientX - startX);
+      if (left >= maxLeft() - 3) {
+        dragging = false;
+        captchaPassed = true;
+        box.classList.add('verified');
+        handle.textContent = '✓';
+        label.textContent = '验证通过';
+      }
+    });
+    const stop = () => {
+      if (!dragging || captchaPassed) return;
+      dragging = false;
+      setLeft(0);
+    };
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
   }
   function closeModal() { $('#modal-root').innerHTML = ''; }
 
@@ -748,6 +1023,7 @@
     msg.innerHTML = '';
     if (submitButton) submitButton.disabled = true;
     try {
+      if (mode === 'register' && !captchaPassed) throw new Error('请先拖动滑块完成人机验证。');
       if (CLOUD_ENABLED) {
         const client = ensureCloudClient();
         const email = await usernameToEmail(username);
@@ -1103,6 +1379,213 @@
     }
   }
 
+  function openUser(userId) {
+    if (!userId) return;
+    go(`#/user/${encodeURIComponent(userId)}`);
+  }
+
+  function openThread(userId) {
+    if (!requireLogin('发送私信')) return;
+    go(`#/messages/${encodeURIComponent(userId)}`);
+  }
+
+  async function toggleFollow(targetId) {
+    if (!requireLogin('关注用户')) return;
+    if (!targetId || targetId === currentUser.id) return;
+    const existing = db.follows.find(f => f.followerId === currentUser.id && f.followingId === targetId);
+    try {
+      if (cloudReady) {
+        let query = sb.from('follows').delete()
+          .eq('follower_id', currentUser.id)
+          .eq('following_id', targetId);
+        if (!existing) {
+          query = sb.from('follows').insert({ follower_id: currentUser.id, following_id: targetId });
+        }
+        const { error } = await query;
+        if (error) throw error;
+        await syncCloud();
+      } else if (existing) {
+        db.follows = db.follows.filter(f => f !== existing);
+        saveDB();
+      } else {
+        db.follows.push({ id: uid('follow'), followerId: currentUser.id, followingId: targetId, createdAt: new Date().toISOString() });
+        saveDB();
+      }
+      renderRoute();
+    } catch (err) {
+      toast(err.message || '关注操作失败', 'error');
+    }
+  }
+
+  async function sendMessage(event, recipientId) {
+    event.preventDefault();
+    if (!requireLogin('发送私信')) return;
+    const input = $('#dm-input');
+    const content = input.value.trim();
+    if (!content) return;
+    input.disabled = true;
+    try {
+      const now = new Date().toISOString();
+      if (cloudReady) {
+        const { error } = await sb.from('direct_messages').insert({
+          sender_id: currentUser.id,
+          recipient_id: recipientId,
+          content
+        });
+        if (error) throw error;
+        await syncCloud();
+      } else {
+        db.messages.push({ id: uid('dm'), senderId: currentUser.id, recipientId, content, createdAt: now });
+        saveDB();
+      }
+      renderRoute();
+      setTimeout(() => $('#dm-input')?.focus(), 30);
+    } catch (err) {
+      input.disabled = false;
+      toast(err.message || '私信发送失败', 'error');
+    }
+  }
+
+  function resizeImage(file, size = 320) {
+    return new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) {
+        reject(new Error('请选择图片文件'));
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, size / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片处理失败')), 'image/jpeg', .86);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
+      img.src = url;
+    });
+  }
+
+  function openProfileEditor() {
+    if (!currentUser) return openAuth('login');
+    profileAvatarFile = null;
+    $('#modal-root').innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this)App.closeModal()">
+        <div class="modal">
+          <div class="modal-head"><h2>编辑个人资料</h2><button class="icon-btn" onclick="App.closeModal()">×</button></div>
+          <form class="form-grid" onsubmit="App.saveProfile(event)">
+            <div class="field">
+              <label>头像</label>
+              <div class="avatar-uploader">
+                <img id="avatar-preview" class="avatar-preview" src="${escapeAttr(currentUser.avatarUrl || '')}" alt="" ${currentUser.avatarUrl ? '' : 'style="display:none"'}>
+                <div id="avatar-fallback" class="avatar-preview" style="display:grid;place-items:center;font-weight:700">${escapeHtml(initials(currentUser.displayName || currentUser.username))}</div>
+                <input type="file" accept="image/*" onchange="App.handleAvatarSelect(this.files[0])">
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field"><label>年龄（可选）</label><input id="profile-age" type="number" min="1" max="120" value="${currentUser.age ?? ''}" placeholder="例如 20"></div>
+              <div class="field"><label>性别（可选）</label>
+                <select id="profile-gender">
+                  <option value="">不填写</option>
+                  ${['男', '女', '其他'].map(g => `<option value="${g}" ${currentUser.gender === g ? 'selected' : ''}>${g}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="field"><label>个人简介</label><textarea id="profile-bio" maxlength="500" style="min-height:120px" placeholder="介绍一下自己…">${escapeHtml(currentUser.bio || '')}</textarea></div>
+            <div id="profile-message"></div>
+            <div class="form-actions">
+              <button type="button" class="btn" onclick="App.closeModal()">取消</button>
+              <button type="submit" class="btn btn-primary">保存</button>
+            </div>
+          </form>
+        </div>
+      </div>`;
+  }
+
+  async function handleAvatarSelect(file) {
+    if (!file) return;
+    try {
+      profileAvatarFile = await resizeImage(file);
+      const url = URL.createObjectURL(profileAvatarFile);
+      const img = $('#avatar-preview');
+      const fallback = $('#avatar-fallback');
+      if (img) { img.src = url; img.style.display = 'block'; }
+      if (fallback) fallback.style.display = 'none';
+    } catch (err) {
+      profileAvatarFile = null;
+      toast(err.message || '头像读取失败', 'error');
+    }
+  }
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    if (!currentUser) return;
+    const button = event.target.querySelector('button[type="submit"]');
+    const message = $('#profile-message');
+    const ageValue = $('#profile-age').value.trim();
+    const age = ageValue ? Number(ageValue) : null;
+    const gender = $('#profile-gender').value;
+    const bio = $('#profile-bio').value.trim();
+    if (age !== null && (!Number.isInteger(age) || age < 1 || age > 120)) {
+      message.innerHTML = '<div class="form-error">年龄需为 1–120 的整数。</div>';
+      return;
+    }
+    if (button) button.disabled = true;
+    try {
+      let avatarUrl = currentUser.avatarUrl || '';
+      if (cloudReady && profileAvatarFile) {
+        const path = `${currentUser.id}/avatar-${Date.now()}.jpg`;
+        const upload = await sb.storage.from('media').upload(path, profileAvatarFile, {
+          contentType: 'image/jpeg',
+          upsert: true
+        });
+        if (upload.error) throw upload.error;
+        avatarUrl = sb.storage.from('media').getPublicUrl(path).data.publicUrl;
+      } else if (profileAvatarFile) {
+        avatarUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(profileAvatarFile);
+        });
+      }
+
+      if (cloudReady) {
+        const { error } = await sb.from('profiles').update({
+          display_name: currentUser.displayName || currentUser.username,
+          avatar_url: avatarUrl,
+          age,
+          gender,
+          bio
+        }).eq('id', currentUser.id);
+        if (error) throw error;
+        await syncCloud();
+      } else {
+        const user = db.users.find(u => u.id === currentUser.id);
+        if (user) Object.assign(user, { avatarUrl, age, gender, bio });
+        Object.assign(currentUser, { avatarUrl, age, gender, bio });
+        saveDB();
+      }
+      profileAvatarFile = null;
+      closeModal();
+      toast('个人资料已保存');
+      renderRoute();
+    } catch (err) {
+      message.innerHTML = `<div class="form-error">${escapeHtml(err.message || '保存失败')}</div>`;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function coverImageError(img, category, title) {
+    const parent = img.parentElement;
+    if (!parent) return;
+    parent.classList.add('cover-fallback');
+    parent.innerHTML = fallbackCoverInner({ category, title });
+  }
+
   function setSearch(value) {
     searchQuery = value;
     if (!['/', '/explore'].includes(parseRoute().path)) {
@@ -1251,9 +1734,10 @@
   }
 
   window.App = {
-    go, openPost, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, logout,
-    toggleLike, toggleFavorite, submitComment, deleteComment, deletePost, handleFiles, removeFile,
-    submitPost, importLegacyPosts, locateWeather, toggleTheme
+    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, logout,
+    toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost,
+    handleFiles, removeFile, submitPost, importLegacyPosts, locateWeather, toggleTheme,
+    openProfileEditor, handleAvatarSelect, saveProfile, coverImageError
   };
 
   async function bootstrap() {

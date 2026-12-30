@@ -1,6 +1,6 @@
 window.ORIGIN_CONFIG = {
   siteName: 'Origin Community',
-  cloudDriveUrl: 'https://silver.yukaidi.com/profile/YXP8Uk',
+  cloudDriveUrl: 'https://silver.yukaidi.com/',
   weather: {
     city: '南通',
     latitude: 31.9802,
