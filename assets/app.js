@@ -49,7 +49,9 @@
     pause: '<path d="M8 5h3v14H8zM13 5h3v14h-3Z"/>',
     volume: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4Z"/><path d="M16 9.5a3.8 3.8 0 0 1 0 5"/><path d="M18.4 7a7.2 7.2 0 0 1 0 10"/>',
     mute: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/>',
-    fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'
+    fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    pin: '<path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7Z"/><path d="M12 15v6"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>'
   };
   function icon(name, cls = 'icon-svg') {
     const body = ICON_PATHS[name] || ICON_PATHS.settings;
@@ -93,6 +95,24 @@
     if (/video|视频|电影/.test(text)) return '🎬';
     if (/云盘|pan|文件/.test(text)) return '☁️';
     return '✨';
+  }
+
+  function renderPostContent(content) {
+    const text = String(content || '');
+    const markdownLike = /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+\.\s|>|```|\|)|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*/m.test(text);
+    let html;
+    if (markdownLike && window.marked) {
+      if (window.marked.setOptions) window.marked.setOptions({ gfm: true, breaks: true });
+      html = window.marked.parse(text);
+    } else {
+      html = escapeHtml(text)
+        .replace(/(https?:\/\/[^\s<]+)/g, url => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
+        .replace(/\n/g, '<br>');
+    }
+    if (window.DOMPurify) {
+      return window.DOMPurify.sanitize(html, { ADD_ATTR: ['target', 'rel', 'controls', 'playsinline'] });
+    }
+    return html;
   }
 
   async function sha256(text) {
@@ -176,6 +196,11 @@
       .then(hash => `u_${hash.slice(0, 40)}@users.origin.local`);
   }
 
+  function isSyntheticEmail(email) {
+    const value = String(email || '').toLowerCase();
+    return !value || value.endsWith('@users.origin.local') || value.endsWith('@example.com');
+  }
+
   function mapProfile(row) {
     if (!row) return null;
     return {
@@ -230,6 +255,8 @@
       cover: row.cover || '',
       media: Array.isArray(row.media) ? row.media : [],
       legacy: !!row.legacy,
+      isPinned: row.is_pinned === true,
+      pinnedAt: row.pinned_at || null,
       publishedAt: row.published_at || row.created_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at || row.created_at
@@ -323,8 +350,11 @@
       gender: profile?.gender || '',
       bio: profile?.bio || '',
       favoritesPublic: profile?.favoritesPublic ?? (authUser.user_metadata?.favorites_public === true),
-      contactEmail: profile?.contactEmail || authUser.user_metadata?.contact_email || '',
-      emailVerified: profile?.emailVerified ?? (authUser.user_metadata?.email_verified === true),
+      email: authUser.email || '',
+      contactEmail: profile?.contactEmail || authUser.user_metadata?.contact_email || authUser.email || '',
+      emailVerified: (profile?.emailVerified === true)
+        || (authUser.user_metadata?.email_verified === true)
+        || (!isSyntheticEmail(authUser.email) && !!authUser.email_confirmed_at),
       role: profile?.role || 'user',
       createdAt: profile?.createdAt || authUser.created_at
     } : null;
@@ -376,6 +406,8 @@
   let searchQuery = '';
   let activeTag = '';
   let pendingFiles = [];
+  let pendingPostCoverFile = null;
+  let pendingPostCoverUrl = '';
   let captchaPassed = false;
   let profileAvatarFile = null;
   let profileCoverFile = null;
@@ -466,7 +498,14 @@
 
   function visiblePosts() {
     const q = searchQuery.trim().toLowerCase();
-    let list = [...db.posts].sort((a, b) => new Date(b.publishedAt || b.createdAt) - new Date(a.publishedAt || a.createdAt));
+    let list = [...db.posts].sort((a, b) => {
+      if (!!a.isPinned !== !!b.isPinned) return a.isPinned ? -1 : 1;
+      if (a.isPinned && b.isPinned) {
+        const pinnedDiff = new Date(b.pinnedAt || b.updatedAt || 0) - new Date(a.pinnedAt || a.updatedAt || 0);
+        if (pinnedDiff) return pinnedDiff;
+      }
+      return new Date(b.publishedAt || b.createdAt) - new Date(a.publishedAt || a.createdAt);
+    });
     if (activeTag) list = list.filter(p => (p.tags || []).some(t => t.toLowerCase() === activeTag.toLowerCase()) || p.category === activeTag);
     if (q) {
       list = list.filter(p => [p.title, p.excerpt, p.content, p.authorName, p.category, ...(p.tags || [])]
@@ -524,6 +563,7 @@
         ${coverHtml(p)}
         <div class="post-body">
           <div class="post-meta">
+            ${p.isPinned ? `<span class="pin-badge">${icon('pin')}置顶</span>` : ''}
             ${authorId ? avatarForUser(authorId, 'avatar') : avatarHtml(p.authorName, 'avatar')}
             ${authorId
               ? `<button class="user-link" onclick="event.stopPropagation();App.openUser('${authorId}')">${escapeHtml(profileName(authorId, p.authorName || '匿名'))}</button>`
@@ -593,8 +633,11 @@
 
   function renderCompose() {
     if (!currentUser) return requireAuthView('登录后才能发布帖子');
+    pendingPostCoverFile = null;
+    if (pendingPostCoverUrl) URL.revokeObjectURL(pendingPostCoverUrl);
+    pendingPostCoverUrl = '';
     return `
-      <div class="page-head"><h1>发布新帖</h1><p>支持 Markdown、图片和视频；本地演示模式下媒体保存在当前浏览器。</p></div>
+      <div class="page-head"><h1>发布新帖</h1><p>直接输入正文即可，也兼容 Markdown；可自定义首页封面、图片和视频。</p></div>
       <form class="compose-card" onsubmit="App.submitPost(event)">
         <div class="form-grid">
           <div class="field"><label>标题</label><input id="post-title" maxlength="120" required placeholder="给帖子起一个吸引人的标题" /></div>
@@ -603,8 +646,21 @@
             <div class="field"><label>标签</label><input id="post-tags" maxlength="160" placeholder="用逗号分隔，例如：日常, JS" /></div>
             <datalist id="category-list">${allTags().map(([t]) => `<option value="${escapeAttr(t)}"></option>`).join('')}</datalist>
           </div>
-          <div class="field"><label>摘要（可选）</label><textarea id="post-excerpt" style="min-height:80px" maxlength="300" placeholder="列表页展示的简短介绍"></textarea></div>
-          <div class="field"><label>正文（支持 Markdown）</label><textarea id="post-content" required placeholder="开始写作…"></textarea></div>
+          <div class="field"><label>摘要（可选）</label><textarea id="post-excerpt" style="min-height:80px" maxlength="300" placeholder="列表页展示的简短介绍；留空时自动截取正文"></textarea></div>
+          <div class="field">
+            <label>首页封面（可选）</label>
+            <label class="post-cover-picker" id="post-cover-picker">
+              <div class="post-cover-empty" id="post-cover-empty">
+                <span class="cover-upload-icon">${icon('image')}</span>
+                <strong>上传自定义封面</strong>
+                <small>建议使用横版图片；不上传时会自动使用帖子中的第一张图片。</small>
+              </div>
+              <img id="post-cover-preview" alt="封面预览" hidden>
+              <button type="button" class="cover-remove-btn" id="post-cover-remove" hidden onclick="event.preventDefault();event.stopPropagation();App.removePostCover()">移除</button>
+              <input type="file" accept="image/*" hidden onchange="App.handlePostCoverSelect(this.files[0])">
+            </label>
+          </div>
+          <div class="field"><label>正文</label><textarea id="post-content" required placeholder="直接写下你想分享的内容，换行即可分段；也支持 Markdown 语法。"></textarea></div>
           <div class="field">
             <label>图片 / 视频</label>
             <div class="upload-zone" id="upload-zone" onclick="document.getElementById('post-files').click()">
@@ -820,9 +876,7 @@
     const faved = hasFaved(id);
     const authorId = authorUserId(p);
     const canManage = isAdmin() || (currentUser && postBelongsToUser(p, currentUser));
-    const rendered = window.DOMPurify && window.marked
-      ? DOMPurify.sanitize(marked.parse(p.content || ''))
-      : escapeHtml(p.content || '').replace(/\n/g, '<br>');
+    const rendered = renderPostContent(p.content || '');
     const media = (p.media || []).filter(m => m.id);
     return `
       <article class="detail-card">
@@ -835,9 +889,12 @@
           ${p.authorRole === 'admin' || p.authorName === ADMIN_NAME ? '<span class="tag">管理员</span>' : ''}
           <span class="dot"></span><time>${formatDate(p.publishedAt || p.createdAt)}</time>
           <span class="dot"></span><span>${escapeHtml(p.category || '随笔')}</span>
-          ${canManage ? `<button class="btn btn-sm btn-danger" style="margin-left:auto" onclick="App.deletePost('${p.id}')">删除帖子</button>` : ''}
+          <span class="manage-actions">
+            ${isAdmin() ? `<button class="btn btn-sm ${p.isPinned ? 'btn-primary' : ''}" onclick="App.togglePin('${p.id}')">${icon('pin')}${p.isPinned ? '取消置顶' : '置顶帖子'}</button>` : ''}
+            ${canManage ? `<button class="btn btn-sm btn-danger" onclick="App.deletePost('${p.id}')">删除</button>` : ''}
+          </span>
         </div>
-        <h1 class="detail-title">${escapeHtml(p.title)}</h1>
+        <h1 class="detail-title">${p.isPinned ? `<span class="pin-badge title-pin">${icon('pin')} 已置顶</span>` : ''}${escapeHtml(p.title)}</h1>
         <div class="tag-list">${(p.tags || []).map(t => `<span class="tag">#${escapeHtml(t)}</span>`).join('')}</div>
         <div class="markdown" style="margin-top:22px">${rendered}</div>
         ${media.length ? `<div class="media-grid">${media.map(m => {
@@ -927,7 +984,7 @@
     $('#app').innerHTML = `
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark"><img src="./origin-icon.svg?v=20270101-v803" alt="Origin"></div>
+          <div class="brand-mark"><img src="./origin-icon.svg?v=20270101-v804" alt="Origin"></div>
           <div class="brand-text"><strong>Origin</strong><small>Personal Community</small></div>
         </div>
         <nav class="nav-list">
@@ -956,6 +1013,7 @@
             <button class="btn btn-primary btn-sm" onclick="App.goCompose()">${icon('plus')} 发帖</button>
           </div>
         </header>
+        ${emailPromptHtml()}
         <section id="main-view">${mainHtml}</section>
       </main>
       ${rightRail()}
@@ -1680,6 +1738,39 @@
     }
   }
 
+  async function togglePin(postId) {
+    if (!requireLogin('置顶管理')) return;
+    if (!isAdmin()) return toast('仅管理员可以置顶帖子', 'error');
+    const post = postById(postId);
+    if (!post) return;
+    const nextPinned = !post.isPinned;
+    try {
+      if (cloudReady) {
+        const rpcResult = await sb.rpc('set_post_pinned', {
+          p_post_id: postId,
+          p_pinned: nextPinned
+        });
+        if (rpcResult.error) {
+          const fallback = await sb.from('posts').update({
+            is_pinned: nextPinned,
+            pinned_at: nextPinned ? new Date().toISOString() : null
+          }).eq('id', postId);
+          if (fallback.error) throw rpcResult.error;
+        }
+        await syncCloud();
+      } else {
+        post.isPinned = nextPinned;
+        post.pinnedAt = nextPinned ? new Date().toISOString() : null;
+        saveDB();
+      }
+      toast(nextPinned ? '帖子已置顶' : '已取消置顶');
+      renderRoute();
+    } catch (err) {
+      console.error(err);
+      toast(err.message || '置顶操作失败，请确认数据库已更新到 v804', 'error');
+    }
+  }
+
   function handleFiles(files) {
     pendingFiles = [...pendingFiles, ...Array.from(files || [])].slice(0, 9);
     const box = $('#upload-previews');
@@ -1696,6 +1787,62 @@
     if (input) input.value = '';
   }
 
+  async function handlePostCoverSelect(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return toast('封面请选择图片文件', 'error');
+    try {
+      pendingPostCoverFile = await resizeImage(file, 1600, 0.86);
+      if (pendingPostCoverUrl) URL.revokeObjectURL(pendingPostCoverUrl);
+      pendingPostCoverUrl = URL.createObjectURL(pendingPostCoverFile);
+      const img = $('#post-cover-preview');
+      const empty = $('#post-cover-empty');
+      const remove = $('#post-cover-remove');
+      if (img) {
+        img.src = pendingPostCoverUrl;
+        img.hidden = false;
+      }
+      if (empty) empty.hidden = true;
+      if (remove) remove.hidden = false;
+    } catch (err) {
+      pendingPostCoverFile = null;
+      toast(err.message || '封面读取失败', 'error');
+    }
+  }
+
+  function removePostCover() {
+    pendingPostCoverFile = null;
+    if (pendingPostCoverUrl) URL.revokeObjectURL(pendingPostCoverUrl);
+    pendingPostCoverUrl = '';
+    const input = $('#post-cover-picker input[type="file"]');
+    if (input) input.value = '';
+    const img = $('#post-cover-preview');
+    const empty = $('#post-cover-empty');
+    const remove = $('#post-cover-remove');
+    if (img) { img.removeAttribute('src'); img.hidden = true; }
+    if (empty) empty.hidden = false;
+    if (remove) remove.hidden = true;
+  }
+
+  async function uploadPostCover() {
+    if (!pendingPostCoverFile) return '';
+    if (cloudReady) {
+      const ext = pendingPostCoverFile.type.includes('png') ? 'png' : 'jpg';
+      const path = `${currentUser.id}/post-cover-${Date.now()}.${ext}`;
+      const upload = await sb.storage.from('media').upload(path, pendingPostCoverFile, {
+        contentType: pendingPostCoverFile.type || 'image/jpeg',
+        upsert: false
+      });
+      if (upload.error) throw upload.error;
+      return sb.storage.from('media').getPublicUrl(path).data.publicUrl;
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(pendingPostCoverFile);
+    });
+  }
+
   async function submitPost(event) {
     event.preventDefault();
     if (!requireLogin('发帖')) return;
@@ -1705,7 +1852,9 @@
     if (!title || !content) return toast('标题和正文不能为空', 'error');
     if (submitButton) submitButton.disabled = true;
     const media = [];
+    let cover = '';
     try {
+      cover = await uploadPostCover();
       if (cloudReady) {
         for (const file of pendingFiles) {
           const safeName = file.name.replace(/[^\w.\-]+/g, '_').slice(-80) || 'media';
@@ -1732,13 +1881,22 @@
         }
       }
 
+      if (!cover && cloudReady) {
+        cover = media.find(m => m.type?.startsWith('image/') && m.url)?.url || '';
+      }
+
       const tags = $('#post-tags').value.split(/[,，]/).map(t => t.trim()).filter(Boolean);
       const now = new Date().toISOString();
+      const plainExcerpt = content
+        .replace(/!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)/g, ' ')
+        .replace(/[#>*`_~|:-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180);
       const payload = {
-        title, content, media, tags,
+        title, content, media, tags, cover,
         category: $('#post-category').value.trim() || tags[0] || '随笔',
-        excerpt: $('#post-excerpt').value.trim() || content.replace(/[#>*`\-]/g, '').slice(0, 180),
-        cover: '',
+        excerpt: $('#post-excerpt').value.trim() || plainExcerpt,
         published_at: now,
         created_at: now,
         updated_at: now
@@ -1773,6 +1931,9 @@
       }
 
       pendingFiles = [];
+      pendingPostCoverFile = null;
+      if (pendingPostCoverUrl) URL.revokeObjectURL(pendingPostCoverUrl);
+      pendingPostCoverUrl = '';
       toast('帖子发布成功');
       go(`#/post/${postId}`);
     } catch (err) {
@@ -1917,7 +2078,7 @@
     });
   }
 
-  function openProfileEditor() {
+  function openProfileEditor(focusTarget = '') {
     if (!currentUser) return openAuth('login');
     profileAvatarFile = null;
     profileCoverFile = null;
@@ -1951,7 +2112,19 @@
                 </select>
               </div>
             </div>
-            <div class="field"><label>绑定邮箱</label><input value="${escapeAttr(currentUser.contactEmail || '')}" disabled placeholder="注册验证后显示"></div>
+            <div class="field" id="profile-email-field">
+              <label>绑定邮箱${currentUser.emailVerified ? '（已验证）' : '（可选）'}</label>
+              ${currentUser.emailVerified ? `
+                <input value="${escapeAttr(currentUser.contactEmail || currentUser.email || '')}" disabled>
+              ` : `
+                <div class="email-bind-row">
+                  <input id="profile-email" type="email" autocomplete="email" value="${escapeAttr(isSyntheticEmail(currentUser.contactEmail) ? '' : (currentUser.contactEmail || currentUser.email || ''))}" placeholder="输入常用邮箱，用于找回账号">
+                  <button type="button" class="btn btn-primary" id="send-bind-email" onclick="App.sendBindEmail()">发送验证邮件</button>
+                </div>
+                <small class="field-hint">不绑定也可以继续使用；验证邮件可能进入垃圾邮件。</small>
+                <div id="email-bind-message"></div>
+              `}
+            </div>
             <div class="field"><label>个人简介</label><textarea id="profile-bio" maxlength="500" style="min-height:120px" placeholder="介绍一下自己…">${escapeHtml(currentUser.bio || '')}</textarea></div>
             <div class="privacy-row">
               <div><strong>公开收藏夹</strong><br><small>关闭后，其他用户访问你的主页时看不到收藏内容。</small></div>
@@ -1965,6 +2138,12 @@
           </form>
         </div>
       </div>`;
+    if (focusTarget === 'email') {
+      setTimeout(() => {
+        $('#profile-email-field')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        $('#profile-email')?.focus();
+      }, 80);
+    }
   }
 
   async function handleAvatarSelect(file) {
@@ -2100,6 +2279,89 @@
     parent.innerHTML = fallbackCoverInner({ category, title });
   }
 
+  function emailPromptDismissKey() {
+    return `origin_email_prompt_dismissed_v804_${currentUser?.id || 'anonymous'}`;
+  }
+
+  function isEmailPromptDismissed() {
+    if (!currentUser) return true;
+    try {
+      const dismissedAt = Number(localStorage.getItem(emailPromptDismissKey()) || 0);
+      return dismissedAt > 0 && Date.now() - dismissedAt < 14 * 24 * 60 * 60 * 1000;
+    } catch {
+      return false;
+    }
+  }
+
+  function dismissEmailPrompt() {
+    if (!currentUser) return;
+    try { localStorage.setItem(emailPromptDismissKey(), String(Date.now())); } catch {}
+    $('#email-bind-banner')?.remove();
+  }
+
+  function emailPromptHtml() {
+    if (!currentUser || currentUser.emailVerified || isEmailPromptDismissed()) return '';
+    return `
+      <div class="email-bind-banner" id="email-bind-banner">
+        <span class="email-bind-icon">${icon('mail')}</span>
+        <div class="email-bind-copy">
+          <strong>绑定邮箱，方便找回账号</strong>
+          <p>当前账号还未绑定有效邮箱。你也可以稍后在“我的 → 编辑资料”中设置，不会强制退出或限制发帖。</p>
+        </div>
+        <button class="btn btn-primary btn-sm" type="button" onclick="App.openProfileEditor('email')">立即绑定</button>
+        <button class="email-bind-close" type="button" aria-label="暂时关闭" onclick="App.dismissEmailPrompt()">${icon('close')}</button>
+      </div>`;
+  }
+
+  async function sendBindEmail() {
+    if (!requireLogin('绑定邮箱')) return;
+    const input = $('#profile-email');
+    const message = $('#email-bind-message');
+    const button = $('#send-bind-email');
+    const email = input?.value.trim().toLowerCase() || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (message) message.innerHTML = '<div class="form-error">请输入有效邮箱地址。</div>';
+      return;
+    }
+    if (button) button.disabled = true;
+    try {
+      if (cloudReady) {
+        const authResult = await sb.auth.updateUser({
+          email,
+          data: { contact_email: email, email_verified: false }
+        });
+        if (authResult.error) throw authResult.error;
+        const profileResult = await sb.from('profiles').update({
+          contact_email: email,
+          email_verified: false
+        }).eq('id', currentUser.id);
+        if (profileResult.error && !/contact_email|email_verified|column/i.test(profileResult.error.message)) {
+          throw profileResult.error;
+        }
+        Object.assign(currentUser, { contactEmail: email, emailVerified: false });
+        if (message) message.innerHTML = '<div class="form-success">验证邮件已发送。请打开邮件中的确认链接完成绑定；如果没有收到，请检查垃圾邮件。</div>';
+        toast('绑定验证邮件已发送');
+      } else {
+        const user = db.users.find(u => u.id === currentUser.id);
+        if (user) {
+          user.contactEmail = email;
+          user.emailVerified = true;
+        }
+        Object.assign(currentUser, { contactEmail: email, emailVerified: true });
+        saveDB();
+        if (message) message.innerHTML = '<div class="form-success">邮箱已保存在当前浏览器。</div>';
+        toast('邮箱已保存');
+      }
+    } catch (err) {
+      const text = /already|exists|duplicate/i.test(err.message || '')
+        ? '该邮箱可能已被其他账号使用。'
+        : (err.message || '验证邮件发送失败，请稍后重试。');
+      if (message) message.innerHTML = `<div class="form-error">${escapeHtml(text)}</div>`;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function setSearch(value) {
     searchQuery = value;
     if (!['/', '/explore'].includes(parseRoute().path)) {
@@ -2191,7 +2453,7 @@
     const query = q.toLowerCase();
     if (/天气|气温|下雨/.test(q)) return weatherCache ? `当前${weatherCache.city}${weatherCache.text}，气温 ${weatherCache.temp}°C，湿度 ${weatherCache.humidity}%，风速 ${weatherCache.wind} km/h。` : '天气数据正在加载，请稍后再试。';
     if (/云盘|网盘|文件|下载/.test(q)) return `云盘地址是 ${CLOUD_URL}，点击右侧“打开云盘”即可访问。`;
-    if (/发帖|发布|上传|图片|视频/.test(q)) return '登录后点击左侧“发帖”，可填写标题、分类、标签和 Markdown 正文，并选择多张图片或视频。发布后可在帖子详情中评论、点赞和收藏。';
+    if (/发帖|发布|上传|图片|视频|封面/.test(q)) return '登录后点击“发帖”，直接输入正文即可（也兼容 Markdown），还可以上传自定义首页封面、多张图片或视频。发布后可在帖子详情中评论、点赞和收藏。';
     if (/登录|注册|账号|管理员/.test(q)) return `点击右上角“登录 / 注册”创建账号。用户名为“${ADMIN_NAME}”的账号会自动成为管理员，可删除任意帖子和评论。`;
     const hits = visiblePosts().slice(0, 5);
     if (hits.length && /文章|帖子|搜索|有没有|关于/.test(q)) return `我找到这些可能相关的内容：\n${hits.map((p, i) => `${i + 1}. 《${p.title}》`).join('\n')}\n点击首页对应卡片即可阅读。`;
@@ -2259,9 +2521,9 @@
 
   window.App = {
     go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendRegisterLink, logout,
-    toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost,
-    handleFiles, removeFile, submitPost, importLegacyPosts, locateWeather, toggleTheme,
-    openProfileEditor, handleAvatarSelect, handleCoverSelect, saveProfile, coverImageError
+    toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost, togglePin,
+    handleFiles, removeFile, handlePostCoverSelect, removePostCover, submitPost, importLegacyPosts, locateWeather, toggleTheme,
+    openProfileEditor, handleAvatarSelect, handleCoverSelect, saveProfile, sendBindEmail, dismissEmailPrompt, coverImageError
   };
 
   async function maybePromptCompleteRegistration() {
