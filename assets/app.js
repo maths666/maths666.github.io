@@ -1038,7 +1038,7 @@
               <div class="field">
                 <label>邮箱验证码</label>
                 <div class="email-code-row">
-                  <input id="auth-email-code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码">
+                  <input id="auth-email-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="6 位验证码">
                   <button type="button" class="btn" id="send-email-code" onclick="App.sendEmailCode()">发送验证码</button>
                 </div>
               </div>
@@ -1108,19 +1108,32 @@
   }
   function closeModal() { $('#modal-root').innerHTML = ''; }
 
+  function authErrorMessage(err, fallback = '操作失败，请稍后重试') {
+    const message = String(err?.message || err?.error_description || err?.msg || '');
+    if (/over_email_send_rate_limit|email rate limit|too many requests|rate limit/i.test(message)) {
+      return '验证码发送过于频繁。Supabase 免费邮件服务每小时有发送限额，请稍后再试，或在后台配置自有 SMTP。';
+    }
+    if (/email_address_invalid|invalid email|unable to validate email/i.test(message)) {
+      return '邮箱地址无效，请检查后重试。';
+    }
+    if (/otp_expired|token expired|expired/i.test(message)) {
+      return '验证码已过期，请重新发送。';
+    }
+    if (/otp_disabled|signups not allowed|email signups are disabled/i.test(message)) {
+      return '邮箱验证码登录未在后端开启，请检查 Supabase 的 Email Provider 设置。';
+    }
+    if (/invalid.*(otp|token|code)|token is invalid|验证码/i.test(message)) {
+      return '验证码不正确，请确认输入的是邮件中的 6 位数字验证码。';
+    }
+    if (/email not confirmed/i.test(message)) {
+      return '邮箱尚未完成验证，请先使用验证码完成验证。';
+    }
+    return message || fallback;
+  }
+
   async function sendEmailCode() {
     const email = $('#auth-email')?.value.trim().toLowerCase() || '';
-    const username = $('#auth-username')?.value.trim() || '';
-    const password = $('#auth-password')?.value || '';
     const button = $('#send-email-code');
-    if (username.length < 2) {
-      toast('请先填写至少 2 个字符的用户名', 'error');
-      return;
-    }
-    if (password.length < 6) {
-      toast('请先填写至少 6 位密码', 'error');
-      return;
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       toast('请输入有效邮箱地址', 'error');
       return;
@@ -1158,7 +1171,7 @@
       }, 1000);
     } catch (err) {
       if (button) { button.disabled = false; button.textContent = '发送验证码'; }
-      toast(err.message || '验证码发送失败', 'error');
+      toast(authErrorMessage(err, '验证码发送失败，请稍后重试'), 'error');
     } finally {
       emailCodeSending = false;
     }
@@ -1184,7 +1197,7 @@
           if (!/^\d{6}$/.test(code)) throw new Error('请输入邮箱收到的 6 位验证码。');
 
           const verifyResult = await client.auth.verifyOtp({ email, token: code, type: 'email' });
-          if (verifyResult.error) throw verifyResult.error;
+          if (verifyResult.error) throw new Error(authErrorMessage(verifyResult.error, '邮箱验证码校验失败。'));
           const updateResult = await client.auth.updateUser({
             password,
             data: { username, display_name: username, contact_email: email, email_verified: true }
@@ -1210,8 +1223,9 @@
           } else {
             email = await usernameToEmail(username);
           }
+          const isEmailLogin = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username);
           let signInResult = await client.auth.signInWithPassword({ email, password });
-          if (signInResult.error && !email.includes('@users.origin.local')) {
+          if (signInResult.error && !isEmailLogin) {
             const rpcResult = await client.rpc('login_by_username', {
               p_username: username,
               p_password: password
@@ -1239,7 +1253,7 @@
       closeModal();
       renderRoute();
     } catch (err) {
-      msg.innerHTML = `<div class="form-error">${escapeHtml(err.message || '登录失败，请稍后重试')}</div>`;
+      msg.innerHTML = `<div class="form-error">${escapeHtml(authErrorMessage(err, '登录或注册失败，请稍后重试'))}</div>`;
     } finally {
       if (submitButton) submitButton.disabled = false;
     }

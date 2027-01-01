@@ -1658,3 +1658,61 @@ html[data-theme="dark"] body textarea::placeholder {
     scroll-behavior: auto !important;
   }
 }
+
+/* 2027-01-01 v8: remove decorative motion layers and keep card clicks stable */
+body::before,
+body::after {
+  display: none !important;
+  animation: none !important;
+}
+
+.hero::after,
+.post-card::before,
+.post-card::after,
+.post-cover::after,
+.cover-fallback::after {
+  pointer-events: none !important;
+}
+
+.post-card {
+  content-visibility: visible !important;
+  contain: none !important;
+  transform: none !important;
+  touch-action: manipulation;
+}
+
+.post-card:hover {
+  transform: none !important;
+}
+
+.post-cover img,
+.post-card:hover .post-cover img {
+  transform: none !important;
+  transition: none !important;
+}
+
+.btn:hover,
+.chip:hover,
+.nav-item:hover,
+.action-btn:hover,
+.profile-tab:hover,
+.conversation-item:hover {
+  transform: none !important;
+}
+
+.btn:active,
+.chip:active,
+.action-btn:active,
+.nav-item:active,
+.profile-tab:active,
+.mobile-nav button:active {
+  transform: none !important;
+}
+
+.post-card button,
+.post-card a,
+.mini-post,
+.conversation-item,
+.profile-tab {
+  touch-action: manipulation;
+}
