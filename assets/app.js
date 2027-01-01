@@ -553,12 +553,10 @@
   function renderHome() {
     const tags = allTags();
     return `
-      <section class="hero">
-        <h1>把旧博客，变成可以交流的现代社区。</h1>
-        <p>所有历史文章已迁移到新界面。登录后即可发帖、评论、点赞、收藏，并上传图片和视频。</p>
+      <section class="hero hero-compact">
         <div class="hero-actions">
-          <button class="btn btn-primary" onclick="App.goCompose()">✍️ 发布新帖</button>
-          <button class="btn" onclick="location.href='${CLOUD_URL}' target="_blank" rel="noopener">☁️ 打开云盘</button>
+          <button class="btn btn-primary" onclick="App.goCompose()">${icon('edit')}<span>发布新帖</span></button>
+          <button class="btn" onclick="window.open('${CLOUD_URL}', '_blank', 'noopener')">${icon('cloud')}<span>打开云盘</span></button>
         </div>
         <div class="hero-stats">
           <div class="hero-stat"><b>${db.posts.length}</b><small>篇内容</small></div>
@@ -1111,8 +1109,18 @@
   function closeModal() { $('#modal-root').innerHTML = ''; }
 
   async function sendEmailCode() {
-    const email = $('#auth-email')?.value.trim() || '';
+    const email = $('#auth-email')?.value.trim().toLowerCase() || '';
+    const username = $('#auth-username')?.value.trim() || '';
+    const password = $('#auth-password')?.value || '';
     const button = $('#send-email-code');
+    if (username.length < 2) {
+      toast('请先填写至少 2 个字符的用户名', 'error');
+      return;
+    }
+    if (password.length < 6) {
+      toast('请先填写至少 6 位密码', 'error');
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       toast('请输入有效邮箱地址', 'error');
       return;
@@ -1217,20 +1225,7 @@
           toast(`欢迎回来，${currentUser?.username || username}`);
         }
       } else if (mode === 'register') {
-        if (username.length < 2) throw new Error('用户名至少 2 个字符');
-        if (db.users.some(u => u.username.toLowerCase() === username.toLowerCase())) throw new Error('该用户名已被注册');
-        const salt = uid('salt');
-        const user = {
-          id: uid('user'), username, salt,
-          passwordHash: await hashPassword(password, salt),
-          role: username.toLowerCase() === ADMIN_NAME.toLowerCase() ? 'admin' : 'user',
-          createdAt: new Date().toISOString()
-        };
-        db.users.push(user);
-        currentUser = user;
-        localStorage.setItem(SESSION_KEY, user.id);
-        saveDB();
-        toast(isAdmin(user) ? '管理员账号已创建' : '注册成功，已自动登录');
+        throw new Error('注册服务未连接：当前站点必须通过邮箱验证码完成注册，请检查云端服务配置后重试。');
       } else {
         const user = db.users.find(u => u.username.toLowerCase() === username.toLowerCase());
         if (!user) throw new Error('账号不存在，请先注册');
@@ -1881,13 +1876,23 @@
     }, () => toast('定位失败，已显示默认城市南通', 'error'), { timeout: 9000 });
   }
 
+  function syncThemeColor() {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#050b16' : '#edf4ff');
+  }
+
   function toggleTheme() {
     const root = document.documentElement;
     const light = root.dataset.theme !== 'light';
     root.dataset.theme = light ? 'light' : 'dark';
-    localStorage.setItem(THEME_KEY, light ? 'light' : 'dark');
+    try { localStorage.setItem(THEME_KEY, light ? 'light' : 'dark'); } catch {}
+    syncThemeColor();
   }
-  try { if (localStorage.getItem(THEME_KEY) === 'light') document.documentElement.dataset.theme = 'light'; } catch {}
+  try {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    if (savedTheme === 'dark' || savedTheme === 'light') document.documentElement.dataset.theme = savedTheme;
+    syncThemeColor();
+  } catch {}
 
   function addAiMessage(role, text) {
     const box = $('#ai-messages');
