@@ -24,6 +24,32 @@
   const escapeAttr = value => encodeURI(String(value ?? ''));
   const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
+  const ICON_PATHS = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+    explore: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    bookmark: '<path d="M6 3h12v18l-6-4-6 4Z"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4.5 14.5-4.5 16 0"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.1 9.2 4.5 4.5 0 0 0 7 18Z"/>',
+    theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    shield: '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6Z"/><path d="m9 12 2 2 4-4"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5L5 20"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 2.6 14H2.5a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 2.6V2.5a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+    arrowBack: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
+    heart: '<path d="M19.5 5.5a5 5 0 0 0-7.1 0L12 6l-.4-.5a5 5 0 1 0-7.1 7.1L12 20l7.5-7.4a5 5 0 0 0 0-7.1Z"/>',
+    comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>'
+  };
+  function icon(name, cls = 'icon-svg') {
+    const body = ICON_PATHS[name] || ICON_PATHS.settings;
+    return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+  }
+
   function formatDate(input) {
     const d = new Date(input);
     if (Number.isNaN(d.getTime())) return '未知时间';
@@ -151,9 +177,13 @@
       username: row.username || row.display_name || '社区成员',
       displayName: row.display_name || row.username || '社区成员',
       avatarUrl: row.avatar_url || '',
+      coverUrl: row.cover_url || '',
       age: row.age ?? null,
       gender: row.gender || '',
       bio: row.bio || '',
+      favoritesPublic: row.favorites_public === true,
+      contactEmail: row.contact_email || '',
+      emailVerified: row.email_verified === true,
       role: row.role || 'user',
       createdAt: row.created_at
     };
@@ -282,9 +312,13 @@
       username: profile?.username || authUser.user_metadata?.username || authUser.email?.split('@')[0] || '社区成员',
       displayName: profile?.displayName || profile?.username || authUser.user_metadata?.display_name || '社区成员',
       avatarUrl: profile?.avatarUrl || '',
+      coverUrl: profile?.coverUrl || authUser.user_metadata?.cover_url || '',
       age: profile?.age ?? null,
       gender: profile?.gender || '',
       bio: profile?.bio || '',
+      favoritesPublic: profile?.favoritesPublic ?? (authUser.user_metadata?.favorites_public === true),
+      contactEmail: profile?.contactEmail || authUser.user_metadata?.contact_email || '',
+      emailVerified: profile?.emailVerified ?? (authUser.user_metadata?.email_verified === true),
       role: profile?.role || 'user',
       createdAt: profile?.createdAt || authUser.created_at
     } : null;
@@ -338,6 +372,10 @@
   let pendingFiles = [];
   let captchaPassed = false;
   let profileAvatarFile = null;
+  let profileCoverFile = null;
+  let profileTab = 'works';
+  let emailCodeSending = false;
+  let emailVerifying = false;
   let aiBusy = false;
   let weatherCache = null;
 
@@ -609,81 +647,128 @@
     return `<div class="profile-meta">${items.map(x => `<span>${x}</span>`).join('')}</div>`;
   }
 
-  function renderProfile() {
-    if (!currentUser) return requireAuthView('登录后查看个人主页');
-    const mine = db.posts.filter(p => postBelongsToUser(p, currentUser));
-    const favs = db.favorites.filter(f => f.userId === currentUser.id).length;
-    const likes = db.likes.filter(l => l.userId === currentUser.id).length;
-    const comments = db.comments.filter(c => c.userId === currentUser.id).length;
-    return `
-      <section class="profile-card">
-        <div class="profile-cover-row">
-          ${currentUser.avatarUrl
-            ? `<img class="profile-avatar-xl" src="${escapeAttr(currentUser.avatarUrl)}" alt="${escapeHtml(currentUser.username)}">`
-            : `<div class="profile-avatar-fallback">${escapeHtml(initials(currentUser.username))}</div>`}
-          <div class="profile-main">
-            <div class="profile-name-line">
-              <h1>${escapeHtml(currentUser.displayName || currentUser.username)}</h1>
-              ${isAdmin() ? '<span class="tag">管理员</span>' : ''}
-            </div>
-            ${currentUser.bio ? `<p class="profile-bio">${escapeHtml(currentUser.bio)}</p>` : '<p class="profile-bio" style="color:var(--muted-2)">还没有填写个人简介。</p>'}
-            ${profileMetaHtml(currentUser)}
-            ${profileStatsHtml(currentUser, mine.length)}
-          </div>
-          <div class="profile-actions">
-            <button class="btn btn-primary" onclick="App.openProfileEditor()">编辑资料</button>
-            <button class="btn" onclick="App.go('#/messages')">私信</button>
-            <button class="btn btn-danger" onclick="App.logout()">退出</button>
-          </div>
-        </div>
-        <div class="profile-stats">
-          <div class="stat-box"><b>${comments}</b><small>评论</small></div>
-          <div class="stat-box"><b>${likes}</b><small>点赞</small></div>
-          <div class="stat-box"><b>${favs}</b><small>收藏</small></div>
-          <div class="stat-box"><b>${followerCount(currentUser.id)}</b><small>粉丝</small></div>
-        </div>
-      </section>
-      <div class="page-head" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-        <h1 style="margin:0">我发布的内容</h1>
-        ${cloudReady && isAdmin() ? `<button class="btn" onclick="App.importLegacyPosts()">同步旧博客文章到云端</button>` : ''}
-      </div>
-      <div class="feed">${mine.length ? mine.map(postCard).join('') : `<div class="empty"><h3>还没有帖子</h3><button class="btn btn-primary" onclick="App.goCompose()">写第一篇</button></div>`}</div>`;
+  function favoritePostsFor(userId) {
+    return db.favorites
+      .filter(f => f.userId === userId)
+      .map(f => postById(f.postId))
+      .filter(Boolean);
   }
 
-  function renderUser(userId) {
+  function profileTabsHtml(active, favoritesVisible, baseHash) {
+    const tabs = [['works', '作品']];
+    if (favoritesVisible) tabs.push(['favorites', '收藏夹']);
+    return `<div class="profile-tabs">${tabs.map(([key, label]) =>
+      `<button class="profile-tab ${active === key ? 'active' : ''}" onclick="App.go('${baseHash}/${key}')">${label}</button>`
+    ).join('')}</div>`;
+  }
+
+  function profileHeroHtml(user, options = {}) {
+    const {
+      own = false,
+      following = false,
+      mutual = false,
+      postCount = 0,
+      followerCountValue = 0,
+      followingCountValue = 0,
+      actions = ''
+    } = options;
+    const cover = coverUrl(user.coverUrl);
+    return `
+      <section class="profile-hero">
+        ${cover
+          ? `<img class="profile-cover-img" src="${escapeAttr(cover)}" alt="">`
+          : `<div class="profile-cover-fallback"></div>`}
+        <div class="profile-banner-mask"></div>
+        <div class="profile-hero-content">
+          ${user.avatarUrl
+            ? `<img class="profile-avatar-xl" src="${escapeAttr(user.avatarUrl)}" alt="${escapeHtml(user.username)}">`
+            : `<div class="profile-avatar-fallback">${escapeHtml(initials(user.displayName || user.username))}</div>`}
+          <div class="profile-hero-main">
+            <div class="profile-name-line">
+              <h1>${escapeHtml(user.displayName || user.username)}</h1>
+              ${user.role === 'admin' ? '<span class="tag">管理员</span>' : ''}
+              ${mutual ? '<span class="mutual-pill">互相关注</span>' : ''}
+              ${own && user.emailVerified ? `<span class="mutual-pill">${icon('check')} 邮箱已验证</span>` : ''}
+            </div>
+            ${user.bio ? `<p class="profile-bio">${escapeHtml(user.bio)}</p>` : `<p class="profile-bio" style="color:var(--muted)">${own ? '还没有填写个人简介。' : '这个人还没有填写简介。'}</p>`}
+            ${profileMetaHtml(user)}
+            ${profileStatsHtml(user, postCount)}
+          </div>
+          <div class="profile-hero-actions">${actions}</div>
+        </div>
+      </section>`;
+  }
+
+  function renderProfile(tab = 'works') {
+    if (!currentUser) return requireAuthView('登录后查看个人主页');
+    profileTab = tab === 'favorites' ? 'favorites' : 'works';
+    const mine = db.posts.filter(p => postBelongsToUser(p, currentUser));
+    const favPosts = favoritePostsFor(currentUser.id);
+    const likes = db.likes.filter(l => l.userId === currentUser.id).length;
+    const comments = db.comments.filter(c => c.userId === currentUser.id).length;
+    const actions = `
+      <button class="btn btn-primary" onclick="App.openProfileEditor()">编辑主页</button>
+      <button class="btn" onclick="App.go('#/messages')">私信</button>
+      <button class="btn btn-danger" onclick="App.logout()">退出</button>`;
+    const list = profileTab === 'favorites' ? favPosts : mine;
+    return `
+      ${profileHeroHtml(currentUser, {
+        own: true,
+        postCount: mine.length,
+        followerCountValue: followerCount(currentUser.id),
+        followingCountValue: followingCount(currentUser.id),
+        actions
+      })}
+      <div class="profile-stats">
+        <div class="stat-box"><b>${comments}</b><small>评论</small></div>
+        <div class="stat-box"><b>${likes}</b><small>点赞</small></div>
+        <div class="stat-box"><b>${favPosts.length}</b><small>收藏</small></div>
+        <div class="stat-box"><b>${followerCount(currentUser.id)}</b><small>粉丝</small></div>
+      </div>
+      ${profileTabsHtml(profileTab, true, '#/profile')}
+      <div class="page-head" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <h1 style="margin:0">${profileTab === 'favorites' ? '我的收藏夹' : '我的作品'}</h1>
+        ${profileTab === 'works' && cloudReady && isAdmin() ? `<button class="btn" onclick="App.importLegacyPosts()">同步旧博客文章到云端</button>` : ''}
+      </div>
+      <div class="feed">${list.length ? list.map(postCard).join('') : `<div class="empty"><div class="big">${icon(profileTab === 'favorites' ? 'bookmark' : 'edit')}</div><h3>${profileTab === 'favorites' ? '还没有收藏' : '还没有作品'}</h3><button class="btn btn-primary" onclick="App.goCompose()">写第一篇</button></div>`}</div>`;
+  }
+
+  function renderUser(userId, tab = 'works') {
     const user = userById(userId);
     if (!user) {
       return `<div class="empty"><h3>用户不存在</h3><p>该用户可能已注销，或资料尚未同步。</p><button class="btn btn-primary" onclick="App.go('#/')">返回首页</button></div>`;
     }
     const posts = db.posts.filter(p => postBelongsToUser(p, user));
+    const favPosts = favoritePostsFor(user.id);
     const own = currentUser?.id === userId;
     const following = isFollowing(userId);
     const mutual = isMutualFollow(userId);
+    const showFavorites = own || user.favoritesPublic === true;
+    const activeTab = tab === 'favorites' && showFavorites ? 'favorites' : 'works';
+    const actions = own
+      ? `<button class="btn btn-primary" onclick="App.go('#/profile')">管理我的主页</button>`
+      : currentUser ? `
+        <button class="btn ${following ? 'follow-btn following' : 'btn-primary'}" onclick="App.toggleFollow('${userId}')">${following ? (mutual ? '互相关注' : '已关注') : '关注'}</button>
+        <button class="btn" onclick="App.openThread('${userId}')">发私信</button>`
+      : `<button class="btn btn-primary" onclick="App.openAuth('login')">登录后互动</button>`;
     return `
-      <section class="profile-card">
-        <div class="profile-cover-row">
-          ${user.avatarUrl
-            ? `<img class="profile-avatar-xl" src="${escapeAttr(user.avatarUrl)}" alt="${escapeHtml(user.username)}">`
-            : `<div class="profile-avatar-fallback">${escapeHtml(initials(user.displayName || user.username))}</div>`}
-          <div class="profile-main">
-            <div class="profile-name-line">
-              <h1>${escapeHtml(user.displayName || user.username)}</h1>
-              ${user.role === 'admin' ? '<span class="tag">管理员</span>' : ''}
-              ${mutual ? '<span class="mutual-pill">互相关注</span>' : ''}
-            </div>
-            ${user.bio ? `<p class="profile-bio">${escapeHtml(user.bio)}</p>` : '<p class="profile-bio" style="color:var(--muted-2)">这个人还没有填写简介。</p>'}
-            ${profileMetaHtml(user)}
-            ${profileStatsHtml(user, posts.length)}
-          </div>
-          ${own ? `<div class="profile-actions"><button class="btn btn-primary" onclick="App.go('#/profile')">管理我的主页</button></div>` : currentUser ? `
-            <div class="profile-actions">
-              <button class="btn ${following ? 'follow-btn following' : 'btn-primary'}" onclick="App.toggleFollow('${userId}')">${following ? (mutual ? '互相关注' : '已关注') : '关注'}</button>
-              <button class="btn" onclick="App.openThread('${userId}')">发私信</button>
-            </div>` : `<div class="profile-actions"><button class="btn btn-primary" onclick="App.openAuth('login')">登录后互动</button></div>`}
-        </div>
-      </section>
-      <div class="page-head"><h1>发布的内容</h1></div>
-      <div class="feed">${posts.length ? posts.map(postCard).join('') : `<div class="empty"><h3>还没有公开发帖</h3></div>`}</div>`;
+      ${profileHeroHtml(user, {
+        own,
+        following,
+        mutual,
+        postCount: posts.length,
+        followerCountValue: followerCount(userId),
+        followingCountValue: followingCount(userId),
+        actions
+      })}
+      ${profileTabsHtml(activeTab, showFavorites, `#/user/${encodeURIComponent(userId)}`)}
+      <div class="page-head"><h1>${activeTab === 'favorites' ? `${escapeHtml(user.displayName || user.username)} 的收藏夹` : '作品'}</h1></div>
+      ${activeTab === 'favorites' && !showFavorites ? `
+        <div class="empty"><div class="big">${icon('lock')}</div><h3>收藏夹未公开</h3><p>${escapeHtml(user.displayName || user.username)} 暂时没有对外展示收藏内容。</p></div>
+      ` : `<div class="feed">${(activeTab === 'favorites' ? favPosts : posts).length
+        ? (activeTab === 'favorites' ? favPosts : posts).map(postCard).join('')
+        : `<div class="empty"><h3>${activeTab === 'favorites' ? '收藏夹还是空的' : '还没有公开发帖'}</h3></div>`}</div>`}
+    `;
   }
 
   function renderMessages(activeUserId = '') {
@@ -839,16 +924,16 @@
           <div class="brand-text"><strong>Origin</strong><small>Personal Community</small></div>
         </div>
         <nav class="nav-list">
-          ${navItem('#/', '🏠', '首页')}
-          ${navItem('#/explore', '🧭', '探索')}
-          ${navItem('#/compose', '✍️', '发帖')}
-          ${navItem('#/favorites', '⭐', '收藏', currentUser ? `<span class="nav-badge">${db.favorites.filter(f => f.userId === currentUser.id).length}</span>` : '')}
-          ${navItem('#/messages', '✉', '私信')}
-          ${navItem('#/profile', '○', '我的')}
+          ${navItem('#/', icon('home'), '首页')}
+          ${navItem('#/explore', icon('explore'), '探索')}
+          ${navItem('#/compose', icon('edit'), '发帖')}
+          ${navItem('#/favorites', icon('bookmark'), '收藏', currentUser ? `<span class="nav-badge">${db.favorites.filter(f => f.userId === currentUser.id).length}</span>` : '')}
+          ${navItem('#/messages', icon('mail'), '私信')}
+          ${navItem('#/profile', icon('user'), '我的')}
         </nav>
         <div class="sidebar-bottom">
           <div class="cloud-card">
-            <strong>☁️ 我的云盘</strong>
+            <strong>${icon('cloud')} 我的云盘</strong>
             <p>前往 yukaidi 银盘管理分享文件。</p>
             <a class="btn btn-sm" href="${CLOUD_URL}" target="_blank" rel="noopener">立即打开</a>
           </div>
@@ -857,23 +942,23 @@
       </aside>
       <main class="main">
         <header class="topbar">
-          <label class="search-box">🔎<input id="global-search" value="${escapeHtml(searchQuery)}" placeholder="搜索文章、标签、内容…" oninput="App.setSearch(this.value)"></label>
+          <label class="search-box">${icon('search')}<input id="global-search" value="${escapeHtml(searchQuery)}" placeholder="搜索文章、标签、内容…" oninput="App.setSearch(this.value)"></label>
           <div class="top-actions">
-            <div class="weather-chip" id="top-weather">📍 <b>${CFG.weather?.city || '本地'}</b></div>
-            <button class="icon-btn" title="切换主题" onclick="App.toggleTheme()">🌓</button>
-            <button class="btn btn-primary btn-sm" onclick="App.goCompose()">＋ 发帖</button>
+            <div class="weather-chip" id="top-weather"><b>${CFG.weather?.city || '本地'}</b></div>
+            <button class="icon-btn" title="切换主题" onclick="App.toggleTheme()">${icon('theme')}</button>
+            <button class="btn btn-primary btn-sm" onclick="App.goCompose()">${icon('plus')} 发帖</button>
           </div>
         </header>
         <section id="main-view">${mainHtml}</section>
       </main>
       ${rightRail()}
       <nav class="mobile-nav">
-        <button onclick="App.go('#/')"><span class="ico">🏠</span>首页</button>
-        <button onclick="App.go('#/explore')"><span class="ico">🧭</span>探索</button>
-        <button onclick="App.go('#/compose')"><span class="ico">✍️</span>发帖</button>
-        <button onclick="App.go('#/favorites')"><span class="ico">⭐</span>收藏</button>
-        <button onclick="App.go('#/messages')"><span class="ico">✉</span>私信</button>
-        <button onclick="App.go('#/profile')"><span class="ico">○</span>我的</button>
+        <button onclick="App.go('#/')"><span class="ico">${icon('home')}</span>首页</button>
+        <button onclick="App.go('#/explore')"><span class="ico">${icon('explore')}</span>探索</button>
+        <button onclick="App.go('#/compose')"><span class="ico">${icon('edit')}</span>发帖</button>
+        <button onclick="App.go('#/favorites')"><span class="ico">${icon('bookmark')}</span>收藏</button>
+        <button onclick="App.go('#/messages')"><span class="ico">${icon('mail')}</span>私信</button>
+        <button onclick="App.go('#/profile')"><span class="ico">${icon('user')}</span>我的</button>
       </nav>`;
 
     hydrateMedia($('#app'));
@@ -908,8 +993,8 @@
     else if (parts[0] === 'compose') html = renderCompose();
     else if (parts[0] === 'favorites') html = renderFavorites();
     else if (parts[0] === 'messages') html = renderMessages(parts[1] ? decodeURIComponent(parts[1]) : '');
-    else if (parts[0] === 'profile') html = renderProfile();
-    else if (parts[0] === 'user' && parts[1]) html = renderUser(decodeURIComponent(parts[1]));
+    else if (parts[0] === 'profile') html = renderProfile(parts[1] || 'works');
+    else if (parts[0] === 'user' && parts[1]) html = renderUser(decodeURIComponent(parts[1]), parts[2] || 'works');
     else if (parts[0] === 'post' && parts[1]) html = renderPost(decodeURIComponent(parts[1]));
     else html = renderHome();
 
@@ -948,6 +1033,17 @@
             <div class="field"><label>用户名</label><input id="auth-username" autocomplete="username" maxlength="30" required placeholder="例如：Jiarui Zhu"></div>
             <div class="field"><label>密码</label><input id="auth-password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="6" required placeholder="至少 6 位"></div>
             ${mode === 'register' ? `
+              <div class="field">
+                <label>邮箱</label>
+                <input id="auth-email" type="email" autocomplete="email" required placeholder="用于接收注册验证码">
+              </div>
+              <div class="field">
+                <label>邮箱验证码</label>
+                <div class="email-code-row">
+                  <input id="auth-email-code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码">
+                  <button type="button" class="btn" id="send-email-code" onclick="App.sendEmailCode()">发送验证码</button>
+                </div>
+              </div>
               <div class="captcha" id="register-captcha">
                 <div class="captcha-title"><span id="captcha-label">拖动滑块完成人机验证</span><span>基础验证</span></div>
                 <div class="captcha-track" id="captcha-track">
@@ -958,7 +1054,7 @@
             <div id="auth-message"></div>
             <button class="btn btn-primary btn-block" type="submit">${mode === 'login' ? '登录' : '创建账号'}</button>
           </form>
-          <p class="modal-note">${CLOUD_ENABLED ? '账号由 Supabase Auth 安全管理，帖子、评论、点赞和收藏可跨设备同步。' : '当前未配置云端后端，账号仅以加盐哈希保存在当前浏览器。'}</p>
+          <p class="modal-note">${CLOUD_ENABLED ? '注册需完成滑块验证和邮箱验证码；账号由 Supabase Auth 安全管理。' : '当前未配置云端后端，账号仅以加盐哈希保存在当前浏览器。'}</p>
         </div>
       </div>`;
     captchaPassed = false;
@@ -1014,6 +1110,52 @@
   }
   function closeModal() { $('#modal-root').innerHTML = ''; }
 
+  async function sendEmailCode() {
+    const email = $('#auth-email')?.value.trim() || '';
+    const button = $('#send-email-code');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast('请输入有效邮箱地址', 'error');
+      return;
+    }
+    if (!captchaPassed) {
+      toast('请先完成人机验证', 'error');
+      return;
+    }
+    if (!CLOUD_ENABLED) {
+      toast('当前本地模式不支持邮箱验证码', 'error');
+      return;
+    }
+    if (emailCodeSending) return;
+    emailCodeSending = true;
+    if (button) { button.disabled = true; button.textContent = '发送中…'; }
+    try {
+      const client = ensureCloudClient();
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: true, data: { username: $('#auth-username')?.value.trim() || '' } }
+      });
+      if (error) throw error;
+      toast('验证码已发送，请查收邮件');
+      let seconds = 60;
+      if (button) button.textContent = `${seconds}s 后重发`;
+      const timer = setInterval(() => {
+        seconds -= 1;
+        if (seconds <= 0) {
+          clearInterval(timer);
+          button.disabled = false;
+          button.textContent = '重新发送';
+        } else if (button) {
+          button.textContent = `${seconds}s 后重发`;
+        }
+      }, 1000);
+    } catch (err) {
+      if (button) { button.disabled = false; button.textContent = '发送验证码'; }
+      toast(err.message || '验证码发送失败', 'error');
+    } finally {
+      emailCodeSending = false;
+    }
+  }
+
   async function submitAuth(event, mode) {
     event.preventDefault();
     const username = $('#auth-username').value.trim();
@@ -1026,23 +1168,51 @@
       if (mode === 'register' && !captchaPassed) throw new Error('请先拖动滑块完成人机验证。');
       if (CLOUD_ENABLED) {
         const client = ensureCloudClient();
-        const email = await usernameToEmail(username);
         if (mode === 'register') {
+          const email = $('#auth-email')?.value.trim().toLowerCase() || '';
+          const code = $('#auth-email-code')?.value.trim() || '';
           if (username.length < 2) throw new Error('用户名至少 2 个字符');
-          const { data, error } = await client.auth.signUp({
-            email,
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('请输入有效邮箱。');
+          if (!/^\d{6}$/.test(code)) throw new Error('请输入邮箱收到的 6 位验证码。');
+
+          const verifyResult = await client.auth.verifyOtp({ email, token: code, type: 'email' });
+          if (verifyResult.error) throw verifyResult.error;
+          const updateResult = await client.auth.updateUser({
             password,
-            options: { data: { username, display_name: username } }
+            data: { username, display_name: username, contact_email: email, email_verified: true }
           });
-          if (error) throw error;
-          if (!data.session) {
-            throw new Error('注册请求已提交。请在 Supabase 关闭邮箱确认，或完成邮箱验证后再登录。');
-          }
+          if (updateResult.error) throw updateResult.error;
           await syncCloud();
-          toast(isAdmin(currentUser) ? '管理员账号已创建并登录' : '注册成功，已自动登录');
+          if (currentUser?.id) {
+            const profileUpdate = await client.from('profiles').update({
+              display_name: username,
+              contact_email: email,
+              email_verified: true
+            }).eq('id', currentUser.id);
+            if (profileUpdate.error && !/contact_email|email_verified|column/i.test(profileUpdate.error.message)) {
+              throw profileUpdate.error;
+            }
+            await syncCloud();
+          }
+          toast(isAdmin(currentUser) ? '管理员账号已创建并登录' : '邮箱验证成功，账号已创建');
         } else {
-          const { error } = await client.auth.signInWithPassword({ email, password });
-          if (error) throw new Error('用户名或密码不正确，或账号尚未注册。');
+          let email = '';
+          if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
+            email = username.toLowerCase();
+          } else {
+            email = await usernameToEmail(username);
+          }
+          let signInResult = await client.auth.signInWithPassword({ email, password });
+          if (signInResult.error && !email.includes('@users.origin.local')) {
+            const rpcResult = await client.rpc('login_by_username', {
+              p_username: username,
+              p_password: password
+            });
+            if (!rpcResult.error && rpcResult.data) {
+              signInResult = await client.auth.signInWithPassword({ email: rpcResult.data, password });
+            }
+          }
+          if (signInResult.error) throw new Error('用户名/邮箱或密码不正确，或账号尚未注册。');
           await syncCloud();
           toast(`欢迎回来，${currentUser?.username || username}`);
         }
@@ -1471,11 +1641,20 @@
   function openProfileEditor() {
     if (!currentUser) return openAuth('login');
     profileAvatarFile = null;
+    profileCoverFile = null;
     $('#modal-root').innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this)App.closeModal()">
         <div class="modal">
-          <div class="modal-head"><h2>编辑个人资料</h2><button class="icon-btn" onclick="App.closeModal()">×</button></div>
+          <div class="modal-head"><h2>装扮我的主页</h2><button class="icon-btn" onclick="App.closeModal()">×</button></div>
           <form class="form-grid" onsubmit="App.saveProfile(event)">
+            <div class="field">
+              <label>主页背景</label>
+              <label class="cover-uploader" id="cover-uploader">
+                ${currentUser.coverUrl ? `<img id="cover-preview" src="${escapeAttr(currentUser.coverUrl)}" alt="">` : '<div class="profile-cover-fallback"></div>'}
+                <span id="cover-hint">更换主页背景</span>
+                <input type="file" accept="image/*" hidden onchange="App.handleCoverSelect(this.files[0])">
+              </label>
+            </div>
             <div class="field">
               <label>头像</label>
               <div class="avatar-uploader">
@@ -1493,7 +1672,12 @@
                 </select>
               </div>
             </div>
+            <div class="field"><label>绑定邮箱</label><input value="${escapeAttr(currentUser.contactEmail || '')}" disabled placeholder="注册验证后显示"></div>
             <div class="field"><label>个人简介</label><textarea id="profile-bio" maxlength="500" style="min-height:120px" placeholder="介绍一下自己…">${escapeHtml(currentUser.bio || '')}</textarea></div>
+            <div class="privacy-row">
+              <div><strong>公开收藏夹</strong><br><small>关闭后，其他用户访问你的主页时看不到收藏内容。</small></div>
+              <input id="profile-favorites-public" type="checkbox" ${currentUser.favoritesPublic ? 'checked' : ''}>
+            </div>
             <div id="profile-message"></div>
             <div class="form-actions">
               <button type="button" class="btn" onclick="App.closeModal()">取消</button>
@@ -1519,6 +1703,28 @@
     }
   }
 
+  async function handleCoverSelect(file) {
+    if (!file) return;
+    try {
+      profileCoverFile = await resizeImage(file, 1600, 0.86);
+      const url = URL.createObjectURL(profileCoverFile);
+      const box = $('#cover-uploader');
+      let img = $('#cover-preview');
+      if (!img && box) {
+        box.querySelector('.profile-cover-fallback')?.remove();
+        img = document.createElement('img');
+        img.id = 'cover-preview';
+        box.prepend(img);
+      }
+      if (img) img.src = url;
+      const hint = $('#cover-hint');
+      if (hint) hint.textContent = '点击可重新选择';
+    } catch (err) {
+      profileCoverFile = null;
+      toast(err.message || '背景读取失败', 'error');
+    }
+  }
+
   async function saveProfile(event) {
     event.preventDefault();
     if (!currentUser) return;
@@ -1528,6 +1734,7 @@
     const age = ageValue ? Number(ageValue) : null;
     const gender = $('#profile-gender').value;
     const bio = $('#profile-bio').value.trim();
+    const favoritesPublic = $('#profile-favorites-public')?.checked === true;
     if (age !== null && (!Number.isInteger(age) || age < 1 || age > 120)) {
       message.innerHTML = '<div class="form-error">年龄需为 1–120 的整数。</div>';
       return;
@@ -1535,6 +1742,13 @@
     if (button) button.disabled = true;
     try {
       let avatarUrl = currentUser.avatarUrl || '';
+      let coverUrl = currentUser.coverUrl || '';
+      const fileToDataUrl = file => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
       if (cloudReady && profileAvatarFile) {
         const path = `${currentUser.id}/avatar-${Date.now()}.jpg`;
         const upload = await sb.storage.from('media').upload(path, profileAvatarFile, {
@@ -1544,31 +1758,52 @@
         if (upload.error) throw upload.error;
         avatarUrl = sb.storage.from('media').getPublicUrl(path).data.publicUrl;
       } else if (profileAvatarFile) {
-        avatarUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = reject;
-          reader.readAsDataURL(profileAvatarFile);
+        avatarUrl = await fileToDataUrl(profileAvatarFile);
+      }
+      if (cloudReady && profileCoverFile) {
+        const path = `${currentUser.id}/cover-${Date.now()}.jpg`;
+        const upload = await sb.storage.from('media').upload(path, profileCoverFile, {
+          contentType: 'image/jpeg',
+          upsert: true
         });
+        if (upload.error) throw upload.error;
+        coverUrl = sb.storage.from('media').getPublicUrl(path).data.publicUrl;
+      } else if (profileCoverFile) {
+        coverUrl = await fileToDataUrl(profileCoverFile);
       }
 
       if (cloudReady) {
-        const { error } = await sb.from('profiles').update({
+        const baseProfile = {
           display_name: currentUser.displayName || currentUser.username,
           avatar_url: avatarUrl,
           age,
           gender,
           bio
+        };
+        const baseResult = await sb.from('profiles').update(baseProfile).eq('id', currentUser.id);
+        if (baseResult.error) throw baseResult.error;
+
+        // 兼容尚未执行 v6 迁移的数据库：新字段失败时写入 Auth metadata，不阻断基础资料保存。
+        const extraResult = await sb.from('profiles').update({
+          cover_url: coverUrl,
+          favorites_public: favoritesPublic
         }).eq('id', currentUser.id);
-        if (error) throw error;
+        if (extraResult.error) {
+          await sb.auth.updateUser({
+            data: { cover_url: coverUrl, favorites_public: favoritesPublic }
+          });
+        }
+        Object.assign(currentUser, { coverUrl, favoritesPublic });
         await syncCloud();
       } else {
         const user = db.users.find(u => u.id === currentUser.id);
-        if (user) Object.assign(user, { avatarUrl, age, gender, bio });
-        Object.assign(currentUser, { avatarUrl, age, gender, bio });
+        const patch = { avatarUrl, coverUrl, favoritesPublic, age, gender, bio };
+        if (user) Object.assign(user, patch);
+        Object.assign(currentUser, patch);
         saveDB();
       }
       profileAvatarFile = null;
+      profileCoverFile = null;
       closeModal();
       toast('个人资料已保存');
       renderRoute();
@@ -1628,7 +1863,7 @@
       const slot = $('#weather-slot');
       if (slot) slot.innerHTML = weatherRail();
       const top = $('#top-weather');
-      if (top) top.innerHTML = `${weatherCache.emoji} <b>${weatherCache.temp}°</b>`;
+      if (top) top.innerHTML = `${icon('cloud')} <b>${weatherCache.temp}°</b>`;
     } catch {
       const slot = $('#weather-slot');
       if (slot) slot.innerHTML = `<div class="rail-card"><h3>本地天气</h3><p style="color:var(--muted);font-size:13px;margin:0">天气暂时获取失败，请检查网络或定位权限。</p></div>`;
@@ -1734,10 +1969,10 @@
   }
 
   window.App = {
-    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, logout,
+    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendEmailCode, logout,
     toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost,
     handleFiles, removeFile, submitPost, importLegacyPosts, locateWeather, toggleTheme,
-    openProfileEditor, handleAvatarSelect, saveProfile, coverImageError
+    openProfileEditor, handleAvatarSelect, handleCoverSelect, saveProfile, coverImageError
   };
 
   async function bootstrap() {
