@@ -557,6 +557,7 @@
     const tags = allTags();
     return `
       <section class="hero hero-compact">
+        <h1 class="home-hero-title">Origin Personal Community</h1>
         <div class="hero-actions">
           <button class="btn btn-primary" onclick="App.goCompose()">${icon('edit')}<span>发布新帖</span></button>
           <button class="btn" onclick="window.open('${CLOUD_URL}', '_blank', 'noopener')">${icon('cloud')}<span>打开云盘</span></button>
@@ -1284,52 +1285,6 @@
     renderRoute();
   }
 
-  async function sendEmailCode() {
-    const email = $('#auth-email')?.value.trim().toLowerCase() || '';
-    const button = $('#send-email-code');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      toast('请输入有效邮箱地址', 'error');
-      return;
-    }
-    if (!captchaPassed) {
-      toast('请先完成人机验证', 'error');
-      return;
-    }
-    if (!CLOUD_ENABLED) {
-      toast('当前本地模式不支持邮箱验证码', 'error');
-      return;
-    }
-    if (emailCodeSending) return;
-    emailCodeSending = true;
-    if (button) { button.disabled = true; button.textContent = '发送中…'; }
-    try {
-      const client = ensureCloudClient();
-      const { error } = await client.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: true, data: { username: $('#auth-username')?.value.trim() || '' } }
-      });
-      if (error) throw error;
-      toast('验证码已发送，请查收邮件');
-      let seconds = 60;
-      if (button) button.textContent = `${seconds}s 后重发`;
-      const timer = setInterval(() => {
-        seconds -= 1;
-        if (seconds <= 0) {
-          clearInterval(timer);
-          button.disabled = false;
-          button.textContent = '重新发送';
-        } else if (button) {
-          button.textContent = `${seconds}s 后重发`;
-        }
-      }, 1000);
-    } catch (err) {
-      if (button) { button.disabled = false; button.textContent = '发送验证码'; }
-      toast(authErrorMessage(err, '验证码发送失败，请稍后重试'), 'error');
-    } finally {
-      emailCodeSending = false;
-    }
-  }
-
   async function submitAuth(event, mode) {
     event.preventDefault();
     const username = $('#auth-username').value.trim();
@@ -1343,61 +1298,29 @@
         await submitCompleteRegistration();
         return;
       }
-      if (mode === 'register') throw new Error('请使用“发送验证邮件”完成邮箱验证。');
-      if (mode === 'register' && !captchaPassed) throw new Error('请先拖动滑块完成人机验证。');
+      if (mode !== 'login') throw new Error('请使用注册表单发送验证邮件。');
       if (CLOUD_ENABLED) {
         const client = ensureCloudClient();
-        if (mode === 'register') {
-          const email = $('#auth-email')?.value.trim().toLowerCase() || '';
-          const code = $('#auth-email-code')?.value.trim() || '';
-          if (username.length < 2) throw new Error('用户名至少 2 个字符');
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('请输入有效邮箱。');
-          if (!/^\d{6}$/.test(code)) throw new Error('请输入邮箱收到的 6 位验证码。');
-
-          const verifyResult = await client.auth.verifyOtp({ email, token: code, type: 'email' });
-          if (verifyResult.error) throw new Error(authErrorMessage(verifyResult.error, '邮箱验证码校验失败。'));
-          const updateResult = await client.auth.updateUser({
-            password,
-            data: { username, display_name: username, contact_email: email, email_verified: true }
-          });
-          if (updateResult.error) throw updateResult.error;
-          await syncCloud();
-          if (currentUser?.id) {
-            const profileUpdate = await client.from('profiles').update({
-              display_name: username,
-              contact_email: email,
-              email_verified: true
-            }).eq('id', currentUser.id);
-            if (profileUpdate.error && !/contact_email|email_verified|column/i.test(profileUpdate.error.message)) {
-              throw profileUpdate.error;
-            }
-            await syncCloud();
-          }
-          toast(isAdmin(currentUser) ? '管理员账号已创建并登录' : '邮箱验证成功，账号已创建');
+        let email = '';
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
+          email = username.toLowerCase();
         } else {
-          let email = '';
-          if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
-            email = username.toLowerCase();
-          } else {
-            email = await usernameToEmail(username);
-          }
-          const isEmailLogin = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username);
-          let signInResult = await client.auth.signInWithPassword({ email, password });
-          if (signInResult.error && !isEmailLogin) {
-            const rpcResult = await client.rpc('login_by_username', {
-              p_username: username,
-              p_password: password
-            });
-            if (!rpcResult.error && rpcResult.data) {
-              signInResult = await client.auth.signInWithPassword({ email: rpcResult.data, password });
-            }
-          }
-          if (signInResult.error) throw new Error('用户名/邮箱或密码不正确，或账号尚未注册。');
-          await syncCloud();
-          toast(`欢迎回来，${currentUser?.username || username}`);
+          email = await usernameToEmail(username);
         }
-      } else if (mode === 'register') {
-        throw new Error('注册服务未连接：当前站点必须通过邮箱验证码完成注册，请检查云端服务配置后重试。');
+        const isEmailLogin = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username);
+        let signInResult = await client.auth.signInWithPassword({ email, password });
+        if (signInResult.error && !isEmailLogin) {
+          const rpcResult = await client.rpc('login_by_username', {
+            p_username: username,
+            p_password: password
+          });
+          if (!rpcResult.error && rpcResult.data) {
+            signInResult = await client.auth.signInWithPassword({ email: rpcResult.data, password });
+          }
+        }
+        if (signInResult.error) throw new Error('用户名/邮箱或密码不正确，或账号尚未注册。');
+        await syncCloud();
+        toast(`欢迎回来，${currentUser?.username || username}`);
       } else {
         const user = db.users.find(u => u.username.toLowerCase() === username.toLowerCase());
         if (!user) throw new Error('账号不存在，请先注册');
@@ -2146,7 +2069,7 @@
   }
 
   window.App = {
-    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendEmailCode, sendRegisterLink, logout,
+    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendRegisterLink, logout,
     toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost,
     handleFiles, removeFile, submitPost, importLegacyPosts, locateWeather, toggleTheme,
     openProfileEditor, handleAvatarSelect, handleCoverSelect, saveProfile, coverImageError
