@@ -5,6 +5,7 @@
   const DB_KEY = 'origin_community_db_v4';
   const SESSION_KEY = 'origin_community_session_v4';
   const THEME_KEY = 'origin_theme';
+  const PENDING_REGISTER_KEY = 'origin_pending_register_v8';
   const ADMIN_NAME = 'Jiarui Zhu';
   const CLOUD_URL = CFG.cloudDriveUrl || 'https://silver.yukaidi.com/';
   const SUPABASE_URL = CFG.supabaseUrl || '';
@@ -376,6 +377,8 @@
   let profileTab = 'works';
   let emailCodeSending = false;
   let emailVerifying = false;
+  let registerLinkSending = false;
+  let registerStage = 'email';
   let aiBusy = false;
   let weatherCache = null;
 
@@ -1018,29 +1021,52 @@
     }
   }
 
+  function readPendingRegister() {
+    try { return JSON.parse(localStorage.getItem(PENDING_REGISTER_KEY) || 'null'); } catch { return null; }
+  }
+
+  function savePendingRegister(data) {
+    localStorage.setItem(PENDING_REGISTER_KEY, JSON.stringify({ ...data, createdAt: Date.now() }));
+  }
+
+  function clearPendingRegister() {
+    try { localStorage.removeItem(PENDING_REGISTER_KEY); } catch {}
+  }
+
+  function emailRedirectUrl() {
+    return `${window.location.origin}${window.location.pathname}`;
+  }
+
   function openAuth(mode = 'login') {
+    if (mode === 'register') registerStage = 'email';
+    const complete = mode === 'complete';
+    const pending = readPendingRegister();
+    const title = complete ? '完成账号设置' : mode === 'register' ? '创建账号' : '欢迎回来';
+    const usernameValue = escapeAttr(complete ? (pending?.username || currentUser?.username || '') : '');
+    const emailValue = escapeAttr(complete ? (pending?.email || currentUser?.contactEmail || currentUser?.email || '') : '');
     $('#modal-root').innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this)App.closeModal()">
         <div class="modal">
-          <div class="modal-head"><h2 id="auth-title">${mode === 'login' ? '欢迎回来' : '创建账号'}</h2><button class="icon-btn" onclick="App.closeModal()">×</button></div>
+          <div class="modal-head"><h2 id="auth-title">${title}</h2><button class="icon-btn" onclick="App.closeModal()">×</button></div>
+          ${complete ? '' : `
           <div class="auth-tabs">
             <button class="${mode === 'login' ? 'active' : ''}" onclick="App.openAuth('login')">登录</button>
             <button class="${mode === 'register' ? 'active' : ''}" onclick="App.openAuth('register')">注册</button>
-          </div>
-          <form onsubmit="App.submitAuth(event,'${mode}')">
-            <div class="field"><label>用户名</label><input id="auth-username" autocomplete="username" maxlength="30" required placeholder="例如：Jiarui Zhu"></div>
-            <div class="field"><label>密码</label><input id="auth-password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="6" required placeholder="至少 6 位"></div>
+          </div>`}
+          <form onsubmit="${mode === 'register'
+            ? 'event.preventDefault();App.sendRegisterLink()'
+            : `App.submitAuth(event,'${mode}')`}">
+            <div class="field"><label>用户名</label><input id="auth-username" autocomplete="username" maxlength="30" required value="${usernameValue}" placeholder="例如：Jiarui Zhu" ${complete ? '' : ''}></div>
+            ${mode === 'register' ? '' : `
+              <div class="field"><label>密码</label><input id="auth-password" type="password" autocomplete="${complete ? 'new-password' : 'current-password'}" minlength="6" required placeholder="至少 6 位"></div>`}
+            ${complete ? `
+              <div class="field"><label>确认密码</label><input id="auth-password-confirm" type="password" autocomplete="new-password" minlength="6" required placeholder="再次输入密码"></div>
+              <div class="field"><label>已验证邮箱</label><input id="auth-email" type="email" value="${emailValue}" readonly></div>
+            ` : ''}
             ${mode === 'register' ? `
               <div class="field">
                 <label>邮箱</label>
-                <input id="auth-email" type="email" autocomplete="email" required placeholder="用于接收注册验证码">
-              </div>
-              <div class="field">
-                <label>邮箱验证码</label>
-                <div class="email-code-row">
-                  <input id="auth-email-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="6 位验证码">
-                  <button type="button" class="btn" id="send-email-code" onclick="App.sendEmailCode()">发送验证码</button>
-                </div>
+                <input id="auth-email" type="email" autocomplete="email" required placeholder="用于接收注册验证链接">
               </div>
               <div class="captcha" id="register-captcha">
                 <div class="captcha-title"><span id="captcha-label">拖动滑块完成人机验证</span><span>基础验证</span></div>
@@ -1050,15 +1076,25 @@
                 </div>
               </div>` : ''}
             <div id="auth-message"></div>
-            <button class="btn btn-primary btn-block" type="submit">${mode === 'login' ? '登录' : '创建账号'}</button>
+            <button class="btn btn-primary btn-block" type="submit" id="auth-submit-button">
+              ${complete ? '保存密码并进入社区' : mode === 'register' ? '发送验证邮件' : '登录'}
+            </button>
           </form>
-          <p class="modal-note">${CLOUD_ENABLED ? '注册需完成滑块验证和邮箱验证码；账号由 Supabase Auth 安全管理。' : '当前未配置云端后端，账号仅以加盐哈希保存在当前浏览器。'}</p>
+          <p class="modal-note">${complete
+            ? '邮箱已通过验证。设置密码后，以后可使用用户名或邮箱登录。'
+            : mode === 'register'
+              ? '完成滑块验证后，我们会发送注册链接；点击邮件中的链接返回本站，再设置密码。'
+              : '账号由 Supabase Auth 安全管理。'}</p>
         </div>
       </div>`;
     captchaPassed = false;
     setTimeout(() => {
-      $('#auth-username')?.focus();
-      if (mode === 'register') initCaptcha();
+      if (mode === 'register') {
+        $('#auth-email')?.focus();
+        initCaptcha();
+      } else {
+        $('#auth-username')?.focus();
+      }
     }, 50);
   }
 
@@ -1131,6 +1167,123 @@
     return message || fallback;
   }
 
+  async function sendRegisterLink() {
+    const username = $('#auth-username')?.value.trim() || '';
+    const email = $('#auth-email')?.value.trim().toLowerCase() || '';
+    const button = $('#auth-submit-button');
+    const msg = $('#auth-message');
+    if (username.length < 2) {
+      msg.innerHTML = '<div class="form-error">用户名至少需要 2 个字符。</div>';
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      msg.innerHTML = '<div class="form-error">请输入有效邮箱地址。</div>';
+      return;
+    }
+    if (!captchaPassed) {
+      msg.innerHTML = '<div class="form-error">请先完成滑块人机验证。</div>';
+      return;
+    }
+    if (!CLOUD_ENABLED) {
+      msg.innerHTML = '<div class="form-error">注册服务未连接，请稍后再试。</div>';
+      return;
+    }
+    if (registerLinkSending) return;
+    registerLinkSending = true;
+    if (button) { button.disabled = true; button.textContent = '发送中…'; }
+    try {
+      const client = ensureCloudClient();
+      const duplicate = await client
+        .from('profiles')
+        .select('id')
+        .ilike('username', username)
+        .maybeSingle();
+      if (duplicate.error && !/column|schema|network|fetch/i.test(duplicate.error.message)) throw duplicate.error;
+      if (duplicate.data) throw new Error('该用户名已被占用，请换一个用户名。');
+
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: {
+          shouldCreateUser: true,
+          emailRedirectTo: emailRedirectUrl(),
+          data: {
+            username,
+            display_name: username,
+            contact_email: email,
+            registration_pending: true
+          }
+        }
+      });
+      if (error) throw error;
+      savePendingRegister({ username, email });
+      msg.innerHTML = '<div class="form-success">验证邮件已发送。请打开邮件并点击登录链接，返回本站后设置密码。</div>';
+      toast('注册链接已发送，请查收邮件');
+      let seconds = 60;
+      if (button) button.textContent = `${seconds}s 后可重发`;
+      const timer = setInterval(() => {
+        seconds -= 1;
+        if (seconds <= 0) {
+          clearInterval(timer);
+          if (button) { button.disabled = false; button.textContent = '重新发送验证邮件'; }
+        } else if (button) {
+          button.textContent = `${seconds}s 后可重发`;
+        }
+      }, 1000);
+    } catch (err) {
+      if (button) { button.disabled = false; button.textContent = '发送验证邮件'; }
+      msg.innerHTML = `<div class="form-error">${escapeHtml(authErrorMessage(err, '验证邮件发送失败，请稍后重试。'))}</div>`;
+    } finally {
+      registerLinkSending = false;
+    }
+  }
+
+  async function submitCompleteRegistration() {
+    const username = $('#auth-username').value.trim();
+    const password = $('#auth-password').value;
+    const confirm = $('#auth-password-confirm')?.value || '';
+    const msg = $('#auth-message');
+    if (username.length < 2) throw new Error('用户名至少 2 个字符。');
+    if (password.length < 6) throw new Error('密码至少 6 位。');
+    if (password !== confirm) throw new Error('两次输入的密码不一致。');
+
+    const client = ensureCloudClient();
+    const userResult = await client.auth.getUser();
+    if (userResult.error || !userResult.data.user) throw new Error('邮箱验证会话已失效，请重新发送注册邮件。');
+    const authUser = userResult.data.user;
+    const email = authUser.email || readPendingRegister()?.email || '';
+
+    const updateAuth = await client.auth.updateUser({
+      password,
+      data: {
+        username,
+        display_name: username,
+        contact_email: email,
+        email_verified: true,
+        registration_pending: false
+      }
+    });
+    if (updateAuth.error) throw updateAuth.error;
+
+    const profileUpdate = await client.from('profiles').update({
+      username,
+      display_name: username,
+      contact_email: email,
+      email_verified: true
+    }).eq('id', authUser.id);
+    if (profileUpdate.error) {
+      if (/duplicate|unique|username/i.test(profileUpdate.error.message)) {
+        throw new Error('用户名已被占用，请换一个用户名后重试。');
+      }
+      if (!/contact_email|email_verified|column/i.test(profileUpdate.error.message)) throw profileUpdate.error;
+    }
+
+    clearPendingRegister();
+    await syncCloud();
+    toast('账号设置完成，欢迎加入 Origin Community');
+    closeModal();
+    renderRoute();
+  }
+
   async function sendEmailCode() {
     const email = $('#auth-email')?.value.trim().toLowerCase() || '';
     const button = $('#send-email-code');
@@ -1186,6 +1339,11 @@
     msg.innerHTML = '';
     if (submitButton) submitButton.disabled = true;
     try {
+      if (mode === 'complete') {
+        await submitCompleteRegistration();
+        return;
+      }
+      if (mode === 'register') throw new Error('请使用“发送验证邮件”完成邮箱验证。');
       if (mode === 'register' && !captchaPassed) throw new Error('请先拖动滑块完成人机验证。');
       if (CLOUD_ENABLED) {
         const client = ensureCloudClient();
@@ -1988,11 +2146,31 @@
   }
 
   window.App = {
-    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendEmailCode, logout,
+    go, openPost, openUser, openThread, goCompose, setSearch, setTag, openAuth, closeModal, submitAuth, sendEmailCode, sendRegisterLink, logout,
     toggleLike, toggleFavorite, toggleFollow, sendMessage, submitComment, deleteComment, deletePost,
     handleFiles, removeFile, submitPost, importLegacyPosts, locateWeather, toggleTheme,
     openProfileEditor, handleAvatarSelect, handleCoverSelect, saveProfile, coverImageError
   };
+
+  async function maybePromptCompleteRegistration() {
+    if (!CLOUD_ENABLED || !cloudReady || !sb) return;
+    try {
+      const pending = readPendingRegister();
+      const userResult = await sb.auth.getUser();
+      const user = userResult.data?.user;
+      if (!user) return;
+      const flagged = user.user_metadata?.registration_pending === true;
+      const pendingEmail = pending?.email && user.email?.toLowerCase() === pending.email.toLowerCase();
+      if (!flagged && !pendingEmail) return;
+      if (!flagged && pending?.createdAt && Date.now() - pending.createdAt > 24 * 60 * 60 * 1000) {
+        clearPendingRegister();
+        return;
+      }
+      openAuth('complete');
+    } catch (err) {
+      console.warn('registration completion check failed', err);
+    }
+  }
 
   async function bootstrap() {
     if (!location.hash) location.hash = '#/';
@@ -2008,6 +2186,7 @@
       }
     }
     renderRoute();
+    await maybePromptCompleteRegistration();
   }
 
   initAi();
