@@ -51,6 +51,13 @@
     mute: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/>',
     fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
     pin: '<path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7Z"/><path d="M12 15v6"/>',
+    star: '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 16.9 6.6 19.8l1-6.1L3.2 9.4l6.1-.9Z"/>',
+    location: '<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    rain: '<path d="M7 15h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.1 6.2 4.5 4.5 0 0 0 7 15Z"/><path d="m8 18-1 3m5-3-1 3m5-3-1 3"/>',
+    snow: '<path d="M7 14h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.1 5.2 4.5 4.5 0 0 0 7 14Z"/><path d="M8 18h.01M12 20h.01M16 18h.01"/>',
+    storm: '<path d="M7 15h10a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 7.1 6.2 4.5 4.5 0 0 0 7 15Z"/><path d="m12 14-2 4h3l-2 4"/>',
+    alert: '<path d="M12 3 2.5 20h19Z"/><path d="M12 10v4m0 3h.01"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>'
   };
   function icon(name, cls = 'icon-svg') {
@@ -95,6 +102,14 @@
     if (/video|视频|电影/.test(text)) return '🎬';
     if (/云盘|pan|文件/.test(text)) return '☁️';
     return '✨';
+  }
+
+  function weatherIconName(code) {
+    if (code === 0 || code === 1) return 'sun';
+    if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return 'rain';
+    if ([71, 73, 75, 77, 85, 86].includes(code)) return 'snow';
+    if ([95, 96, 99].includes(code)) return 'storm';
+    return 'cloud';
   }
 
   function renderPostContent(content) {
@@ -576,9 +591,9 @@
           <p class="post-excerpt">${escapeHtml(p.excerpt || '')}</p>
           <div class="tag-list">${(p.tags || []).slice(0, 5).map(t => `<span class="tag">#${escapeHtml(t)}</span>`).join('')}</div>
           <div class="post-actions" onclick="event.stopPropagation()">
-            <button class="action-btn ${liked ? 'active like' : ''}" onclick="App.toggleLike('${p.id}')">${liked ? '❤️' : '🤍'} ${likeCount(p.id)}</button>
-            <button class="action-btn" onclick="App.openPost('${p.id}')">💬 ${commentCount(p.id)}</button>
-            <button class="action-btn ${faved ? 'active fav' : ''}" onclick="App.toggleFavorite('${p.id}')">${faved ? '⭐' : '☆'} ${favCount(p.id)}</button>
+            <button class="action-btn ${liked ? 'active like' : ''}" onclick="App.toggleLike('${p.id}')">${icon('heart', `icon-svg${liked ? ' is-filled' : ''}`)} ${likeCount(p.id)}</button>
+            <button class="action-btn" onclick="App.openPost('${p.id}')">${icon('comment')} ${commentCount(p.id)}</button>
+            <button class="action-btn ${faved ? 'active fav' : ''}" onclick="App.toggleFavorite('${p.id}')">${icon('star', `icon-svg${faved ? ' is-filled' : ''}`)} ${favCount(p.id)}</button>
             <span class="action-spacer"></span>
             <button class="action-btn" onclick="App.openPost('${p.id}')">阅读 →</button>
           </div>
@@ -591,7 +606,7 @@
     if (!el) return;
     const posts = visiblePosts();
     if (!posts.length) {
-      el.innerHTML = `<div class="empty"><div class="big">🔍</div><h3>没有找到匹配内容</h3><p>换个关键词，或者成为第一位发布新动态的人。</p><button class="btn btn-primary" onclick="App.goCompose()">写新帖</button></div>`;
+      el.innerHTML = `<div class="empty"><div class="big line-empty-icon">${icon('search')}</div><h3>没有找到匹配内容</h3><p>换个关键词，或者成为第一位发布新动态的人。</p><button class="btn btn-primary" onclick="App.goCompose()">写新帖</button></div>`;
       return;
     }
     el.innerHTML = `<div class="feed">${posts.map(postCard).join('')}</div>`;
@@ -664,7 +679,7 @@
           <div class="field">
             <label>图片 / 视频</label>
             <div class="upload-zone" id="upload-zone" onclick="document.getElementById('post-files').click()">
-              <div style="font-size:28px">📎</div>
+              <div class="upload-line-icon">${icon('image')}${icon('video')}</div>
               <strong>点击选择或拖入文件</strong>
               <div style="font-size:12px;margin-top:5px">支持 JPG、PNG、GIF、MP4、WebM，单个建议小于 100MB</div>
               <input id="post-files" type="file" accept="image/*,video/*" multiple hidden onchange="App.handleFiles(this.files)" />
@@ -680,7 +695,7 @@
   }
 
   function requireAuthView(text) {
-    return `<div class="empty"><div class="big">🔐</div><h3>${escapeHtml(text)}</h3><p>登录后即可发帖、评论、点赞和收藏。</p><button class="btn btn-primary" onclick="App.openAuth('login')">登录 / 注册</button></div>`;
+    return `<div class="empty"><div class="big line-empty-icon">${icon('lock')}</div><h3>${escapeHtml(text)}</h3><p>登录后即可发帖、评论、点赞和收藏。</p><button class="btn btn-primary" onclick="App.openAuth('login')">登录 / 注册</button></div>`;
   }
 
   function renderFavorites() {
@@ -688,7 +703,7 @@
     const ids = db.favorites.filter(f => f.userId === currentUser.id).map(f => f.postId);
     const posts = ids.map(postById).filter(Boolean);
     return `<div class="page-head"><h1>我的收藏</h1><p>共收藏 ${posts.length} 篇内容。</p></div>
-      <div class="feed">${posts.length ? posts.map(postCard).join('') : `<div class="empty"><div class="big">⭐</div><h3>还没有收藏</h3><p>看到喜欢的帖子，点星标保存到这里。</p><button class="btn btn-primary" onclick="App.go('#/explore')">去探索</button></div>`}</div>`;
+      <div class="feed">${posts.length ? posts.map(postCard).join('') : `<div class="empty"><div class="big line-empty-icon">${icon('bookmark')}</div><h3>还没有收藏</h3><p>看到喜欢的帖子，点收藏保存到这里。</p><button class="btn btn-primary" onclick="App.go('#/explore')">去探索</button></div>`}</div>`;
   }
 
   function profileStatsHtml(user, postCount) {
@@ -904,8 +919,8 @@
             : `<img ${src} alt="${escapeHtml(m.name || '')}">`;
         }).join('')}</div>` : ''}
         <div class="post-actions" style="margin-top:24px">
-          <button class="action-btn ${liked ? 'active like' : ''}" onclick="App.toggleLike('${p.id}')">${liked ? '❤️' : '🤍'} ${likeCount(id)}</button>
-          <button class="action-btn ${faved ? 'active fav' : ''}" onclick="App.toggleFavorite('${p.id}')">${faved ? '⭐ 已收藏' : '☆ 收藏'} ${favCount(id)}</button>
+          <button class="action-btn ${liked ? 'active like' : ''}" onclick="App.toggleLike('${p.id}')">${icon('heart', `icon-svg${liked ? ' is-filled' : ''}`)} ${likeCount(id)}</button>
+          <button class="action-btn ${faved ? 'active fav' : ''}" onclick="App.toggleFavorite('${p.id}')">${icon('star', `icon-svg${faved ? ' is-filled' : ''}`)} ${faved ? '已收藏' : '收藏'} ${favCount(id)}</button>
           <span class="action-spacer"></span>
           <button class="action-btn" onclick="App.go('#/')">← 返回列表</button>
         </div>
@@ -939,9 +954,9 @@
     if (!w) return `<div class="rail-card"><h3>本地天气</h3><div style="color:var(--muted)">正在获取南通天气…</div></div>`;
     return `
       <div class="rail-card">
-        <h3>本地天气 <button class="icon-btn" style="width:30px;height:30px" title="使用当前位置" onclick="App.locateWeather()">📍</button></h3>
+        <h3>本地天气 <button class="icon-btn" style="width:30px;height:30px" title="使用当前位置" onclick="App.locateWeather()">${icon('location')}</button></h3>
         <div class="weather-hero">
-          <div class="weather-icon">${w.emoji}</div>
+          <div class="weather-icon">${icon(w.icon || 'cloud')}</div>
           <div><div class="weather-temp">${w.temp}°</div><div class="weather-desc">${escapeHtml(w.city)} · ${w.text}</div></div>
         </div>
         <div class="weather-grid">
@@ -960,7 +975,7 @@
         <div class="mini-list">${hot.map(p => `<div class="mini-post" onclick="App.openPost('${p.id}')">${p.cover ? `<img class="mini-thumb" src="${escapeAttr(coverUrl(p.cover))}" alt="">` : `<div class="mini-thumb" style="display:grid;place-items:center;font-weight:700">${escapeHtml((p.title || p.category || '文').slice(0, 1))}</div>`}<div><strong>${escapeHtml(p.title)}</strong><small>${commentCount(p.id)} 评论 · ${likeCount(p.id)} 赞</small></div></div>`).join('')}</div>
       </div>
       <div class="cloud-card">
-        <strong>☁️ Origin 云盘</strong>
+        <strong class="cloud-title">${icon('cloud')} Origin 云盘</strong>
         <p>图片、视频、安装包和历史分享文件可在银盘地址中查看。</p>
         <a class="btn btn-primary" href="${CLOUD_URL}" target="_blank" rel="noopener">打开云盘</a>
       </div>
@@ -1033,14 +1048,14 @@
 
   function cloudLoadingHtml(message = '正在连接云端社区…') {
     return `<div class="empty" style="min-height:50vh;display:grid;place-content:center">
-      <div class="big">☁️</div><h3>${escapeHtml(message)}</h3>
+      <div class="big line-empty-icon">${icon('cloud')}</div><h3>${escapeHtml(message)}</h3>
       <p>正在同步账号、帖子、评论和互动数据。</p>
     </div>`;
   }
 
   function cloudErrorHtml(message) {
     return `<div class="empty" style="min-height:50vh;display:grid;place-content:center;max-width:720px;margin:auto">
-      <div class="big">⚠️</div><h3>云端后端尚未就绪</h3>
+      <div class="big line-empty-icon">${icon('alert')}</div><h3>云端后端尚未就绪</h3>
       <p>${escapeHtml(message || '无法连接 Supabase。')}</p>
       <p style="font-size:13px">请确认：1）已执行最新 <code>supabase/schema.sql</code>；2）关闭邮箱确认；3）<code>assets/config.js</code> 中的 URL 和 anon key 正确；4）Storage 的 <code>media</code> bucket 已创建。</p>
       <button class="btn btn-primary" onclick="location.reload()">重新连接</button>
@@ -2394,12 +2409,13 @@
         71: ['小雪', '🌨️'], 73: ['中雪', '🌨️'], 75: ['大雪', '❄️'], 80: ['阵雨', '🌦️'],
         81: ['强阵雨', '🌧️'], 82: ['暴雨', '⛈️'], 95: ['雷暴', '⛈️'], 96: ['雷暴冰雹', '⛈️'], 99: ['强雷暴', '⛈️']
       };
-      const [text, emoji] = map[code] || ['未知', '🌡️'];
+      const [text] = map[code] || ['未知'];
       weatherCache = {
         city: city || CFG.weather?.city || '当前位置',
         temp: Math.round(json.current.temperature_2m),
         humidity: Math.round(json.current.relative_humidity_2m),
-        wind: Math.round(json.current.wind_speed_10m), text, emoji
+        wind: Math.round(json.current.wind_speed_10m), text,
+        icon: weatherIconName(code)
       };
       const slot = $('#weather-slot');
       if (slot) slot.innerHTML = weatherRail();

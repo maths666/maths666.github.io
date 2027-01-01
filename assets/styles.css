@@ -2117,3 +2117,56 @@ body::after {
   .pin-badge { padding: 3px 7px; }
   .email-bind-copy p { font-size: 12px; }
 }
+
+/* v805：统一线性图标，移除互动区 emoji */
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.action-btn .icon-svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.action-btn .icon-svg.is-filled {
+  fill: currentColor;
+}
+.weather-icon .icon-svg {
+  width: 30px;
+  height: 30px;
+}
+.rail-card h3 .icon-btn .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+.cloud-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.cloud-title .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+.line-empty-icon {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.line-empty-icon .icon-svg {
+  width: 38px;
+  height: 38px;
+}
+.upload-line-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--accent);
+}
+.upload-line-icon .icon-svg {
+  width: 27px;
+  height: 27px;
+}
