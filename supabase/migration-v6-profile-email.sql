@@ -17,7 +17,7 @@ create or replace function public.login_by_username(
 returns text
 language plpgsql
 security definer
-set search_path = public, auth
+set search_path = public, auth, extensions
 as $$
 declare
   v_email text;
