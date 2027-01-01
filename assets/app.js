@@ -44,7 +44,12 @@
     check: '<path d="m5 12 4 4L19 6"/>',
     video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
     heart: '<path d="M19.5 5.5a5 5 0 0 0-7.1 0L12 6l-.4-.5a5 5 0 1 0-7.1 7.1L12 20l7.5-7.4a5 5 0 0 0 0-7.1Z"/>',
-    comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>'
+    comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/>',
+    play: '<path d="M8 5.5v13a1 1 0 0 0 1.53.85l10.2-6.5a1 1 0 0 0 0-1.7L9.53 4.65A1 1 0 0 0 8 5.5Z"/>',
+    pause: '<path d="M8 5h3v14H8zM13 5h3v14h-3Z"/>',
+    volume: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4Z"/><path d="M16 9.5a3.8 3.8 0 0 1 0 5"/><path d="M18.4 7a7.2 7.2 0 0 1 0 10"/>',
+    mute: '<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4Z"/><path d="m16 9.5 5 5m0-5-5 5"/>',
+    fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'
   };
   function icon(name, cls = 'icon-svg') {
     const body = ICON_PATHS[name] || ICON_PATHS.settings;
@@ -922,7 +927,7 @@
     $('#app').innerHTML = `
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark"><img src="./favicon.ico" alt="Origin"></div>
+          <div class="brand-mark"><img src="./origin-icon.svg?v=20270101-v803" alt="Origin"></div>
           <div class="brand-text"><strong>Origin</strong><small>Personal Community</small></div>
         </div>
         <nav class="nav-list">
@@ -964,6 +969,7 @@
       </nav>`;
 
     hydrateMedia($('#app'));
+    enhanceVideos($('#app'));
     loadWeather();
   }
 
@@ -1005,6 +1011,189 @@
     const thread = $('#thread-messages');
     if (thread) thread.scrollTop = thread.scrollHeight;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function formatPlayerTime(value) {
+    if (!Number.isFinite(value)) return '0:00';
+    const total = Math.max(0, Math.floor(value));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return hours ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+  }
+
+  const VIDEO_RATES = [1, 1.25, 1.5, 2, 0.75];
+
+  function setupVideoPlayer(video) {
+    if (!video || video.closest('.ov-player')) return;
+    video.controls = false;
+    video.removeAttribute('controls');
+    video.setAttribute('playsinline', '');
+    video.preload = 'metadata';
+
+    const player = document.createElement('div');
+    player.className = 'ov-player ov-show-controls';
+    video.parentNode.insertBefore(player, video);
+    player.appendChild(video);
+
+    player.insertAdjacentHTML('beforeend', `
+      <button class="ov-center" type="button" aria-label="播放或暂停">
+        <span class="ov-filled">${icon('play')}</span>
+      </button>
+      <div class="ov-bar">
+        <div class="ov-seek">
+          <input class="ov-range ov-progress" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+        </div>
+        <div class="ov-row">
+          <button class="ov-icon-btn ov-play" type="button" aria-label="播放">
+            <span class="ov-filled">${icon('play')}</span>
+          </button>
+          <div class="ov-volume">
+            <button class="ov-icon-btn ov-mute" type="button" aria-label="静音">${icon('volume')}</button>
+            <input class="ov-range ov-volume-range" type="range" min="0" max="1" step="0.01" value="1" aria-label="音量">
+          </div>
+          <span class="ov-time">0:00 / 0:00</span>
+          <span class="ov-spacer"></span>
+          <button class="ov-rate" type="button" aria-label="切换倍速">1.0×</button>
+          <button class="ov-icon-btn ov-fullscreen" type="button" aria-label="全屏">${icon('fullscreen')}</button>
+        </div>
+      </div>
+    `);
+
+    const $p = sel => player.querySelector(sel);
+    const centerBtn = $p('.ov-center');
+    const playBtn = $p('.ov-play');
+    const muteBtn = $p('.ov-mute');
+    const volumeRange = $p('.ov-volume-range');
+    const progress = $p('.ov-progress');
+    const timeLabel = $p('.ov-time');
+    const rateBtn = $p('.ov-rate');
+    const fullscreenBtn = $p('.ov-fullscreen');
+    let hideTimer = null;
+    let rateIndex = 0;
+
+    const playIcon = `<span class="ov-filled">${icon('play')}</span>`;
+    const pauseIcon = `<span class="ov-filled">${icon('pause')}</span>`;
+
+    function updatePlayState() {
+      const paused = video.paused || video.ended;
+      player.classList.toggle('is-playing', !paused);
+      centerBtn.innerHTML = video.ended ? playIcon : paused ? playIcon : pauseIcon;
+      playBtn.innerHTML = paused ? playIcon : pauseIcon;
+      playBtn.setAttribute('aria-label', paused ? '播放' : '暂停');
+      centerBtn.setAttribute('aria-label', paused ? '播放' : '暂停');
+      revealControls();
+    }
+
+    function updateTime() {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      timeLabel.textContent = `${formatPlayerTime(video.currentTime)} / ${formatPlayerTime(duration)}`;
+      if (document.activeElement !== progress && duration > 0) {
+        progress.value = String(Math.round((video.currentTime / duration) * 1000));
+      }
+      progress.style.setProperty('--ov-fill', `${Number(progress.value) / 10}%`);
+    }
+
+    function updateVolume() {
+      const muted = video.muted || video.volume === 0;
+      muteBtn.innerHTML = muted ? icon('mute') : icon('volume');
+      volumeRange.value = String(video.muted ? 0 : video.volume);
+      volumeRange.style.setProperty('--ov-fill', `${Number(volumeRange.value) * 100}%`);
+      muteBtn.setAttribute('aria-label', muted ? '取消静音' : '静音');
+    }
+
+    function revealControls() {
+      player.classList.remove('ov-idle');
+      clearTimeout(hideTimer);
+      if (!video.paused && !video.ended) {
+        hideTimer = setTimeout(() => {
+          if (!video.paused) player.classList.add('ov-idle');
+        }, 2400);
+      }
+    }
+
+    async function togglePlay() {
+      try {
+        if (video.paused) await video.play();
+        else video.pause();
+      } catch (err) {
+        console.warn('video playback failed', err);
+      }
+    }
+
+    async function toggleFullscreen() {
+      try {
+        if (document.fullscreenElement === player) {
+          await document.exitFullscreen();
+        } else if (player.requestFullscreen) {
+          await player.requestFullscreen();
+        } else if (video.webkitEnterFullscreen) {
+          video.webkitEnterFullscreen();
+        }
+      } catch (err) {
+        console.warn('fullscreen failed', err);
+      }
+    }
+
+    centerBtn.addEventListener('click', togglePlay);
+    playBtn.addEventListener('click', togglePlay);
+    video.addEventListener('click', togglePlay);
+    video.addEventListener('play', () => {
+      document.querySelectorAll('video').forEach(other => {
+        if (other !== video && !other.paused) other.pause();
+      });
+      updatePlayState();
+    });
+    video.addEventListener('pause', updatePlayState);
+    video.addEventListener('ended', updatePlayState);
+    video.addEventListener('timeupdate', updateTime);
+    video.addEventListener('loadedmetadata', updateTime);
+    video.addEventListener('durationchange', updateTime);
+    video.addEventListener('volumechange', updateVolume);
+
+    progress.addEventListener('input', () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = (Number(progress.value) / 1000) * video.duration;
+        updateTime();
+      }
+    });
+
+    muteBtn.addEventListener('click', () => {
+      video.muted = !video.muted;
+      if (!video.muted && video.volume === 0) video.volume = 0.8;
+      updateVolume();
+    });
+
+    volumeRange.addEventListener('input', () => {
+      video.volume = Number(volumeRange.value);
+      video.muted = video.volume === 0;
+      updateVolume();
+    });
+
+    rateBtn.addEventListener('click', () => {
+      rateIndex = (rateIndex + 1) % VIDEO_RATES.length;
+      video.playbackRate = VIDEO_RATES[rateIndex];
+      rateBtn.textContent = `${VIDEO_RATES[rateIndex].toFixed(VIDEO_RATES[rateIndex] % 1 ? 2 : 1).replace(/0$/, '')}×`;
+    });
+
+    fullscreenBtn.addEventListener('click', toggleFullscreen);
+    player.addEventListener('pointermove', revealControls);
+    player.addEventListener('pointerleave', () => {
+      if (!video.paused) player.classList.add('ov-idle');
+    });
+
+    updatePlayState();
+    updateTime();
+    updateVolume();
+  }
+
+  function enhanceVideos(root = document) {
+    const videos = $$('video', root).filter(video => {
+      if (video.closest('.ov-player') || video.closest('.upload-preview')) return false;
+      return video.hasAttribute('controls') || !!video.closest('.media-grid,.markdown,.detail-cover');
+    });
+    videos.forEach(setupVideoPlayer);
   }
 
   async function hydrateMedia(root = document) {
