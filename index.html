@@ -8,7 +8,20 @@
   <link rel="icon" href="./favicon.ico?v=20261228" sizes="any" />
   <link rel="apple-touch-icon" href="./img/apple-touch-icon.png?v=20261228" onerror="this.href='./favicon.ico?v=20261228'" />
   <title>Origin Community</title>
-  <link rel="stylesheet" href="./assets/styles.css?v=20270101-v600" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('origin_theme');
+        var theme = saved === 'dark' || saved === 'light'
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'dark' ? '#050b16' : '#edf4ff');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://twahisucxtpplhzlqgqg.supabase.co" crossorigin />
+  <link rel="stylesheet" href="./assets/styles.css?v=20270101-v700" />
 </head>
 <body>
   <div id="app" class="app-shell" aria-live="polite"></div>
@@ -56,6 +69,6 @@
   </script>
   <script src="./assets/config.js?v=20270101-v600"></script>
   <script src="./assets/seed-posts.js?v=20270101-v600"></script>
-  <script src="./assets/app.js?v=20270101-v600"></script>
+  <script src="./assets/app.js?v=20270101-v700"></script>
 </body>
 </html>
